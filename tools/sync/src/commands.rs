@@ -18,7 +18,7 @@
 //!   value by value (decision 0011); the copy is gone afterwards.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use anyhow::{Context, Result, anyhow, bail};
@@ -29,12 +29,16 @@ use serde_json::{Value as Json, json};
 use crate::ignore::Ignore;
 use crate::schema::Schema;
 use crate::settings::Settings;
-use crate::trees::{self, Game, Kind, Tree};
+use crate::trees::{self, Kind, Tree};
 use crate::{diff, disk, layout, packages, push as plan, select, tree::Node, value::ValueType};
 
-/// A game and the link to the Studio that has its place open.
+/// One place of a game and the link to the Studio that has it open.
 pub struct Session {
-    pub game: Game,
+    pub root: PathBuf,
+    pub place_name: String,
+    pub place: u64,
+    pub multi_place: bool,
+    pub trees: Vec<Tree>,
     pub link: Link,
 }
 
@@ -59,21 +63,34 @@ pub struct StudioTrees {
 
 impl Session {
     /// The game around the current folder, and a link to its Studio (starting `forge serve` if needed).
-    pub async fn open(cx: &Cx, settings: &Settings) -> Result<Session> {
+    pub async fn open(cx: &Cx, settings: &Settings, place: Option<&str>) -> Result<Session> {
         let core = cx.game("forge sync")?;
-        let game = trees::read(&core)?;
-        if game.trees.is_empty() {
-            bail!(
-                "{} has no [[sync]] trees",
-                core.root.join(forge_core::game::FILE_NAME).display()
-            );
+        let (place_name, place_id) = core.resolve_studio_place(place)?;
+        let place_name = place_name.to_string();
+        let trees = trees::read(&core)?.trees_for(&place_name);
+        if trees.is_empty() {
+            let file = core.root.join(forge_core::game::FILE_NAME);
+            if core.multi_place {
+                bail!(
+                    "{} has no [[sync]] trees for place `{place_name}`",
+                    file.display()
+                );
+            }
+            bail!("{} has no [[sync]] trees", file.display());
         }
-        let link = forge_core::session::link(cx, settings, &core).await?;
-        Ok(Session { game, link })
+        let link = forge_core::session::link(cx, settings, &[place_id]).await?;
+        Ok(Session {
+            root: core.root,
+            place_name,
+            place: place_id,
+            multi_place: core.multi_place,
+            trees,
+            link,
+        })
     }
 
     fn tree_paths(&self) -> Vec<&Vec<String>> {
-        self.game.trees.iter().map(|t| &t.studio).collect()
+        self.trees.iter().map(|t| &t.studio).collect()
     }
 
     /// Asks the plugin's sync side for something.
@@ -92,16 +109,16 @@ impl Session {
         request["action"] = json!(action);
         request["trees"] = json!(self.tree_paths());
         self.link
-            .ask_studio_for(self.game.place, request, timeout_ms)
+            .ask_studio_for(self.place, request, timeout_ms)
             .await
     }
 
     /// Reads only tree `i` from Studio (watch reconciles one tree at a time).
     pub async fn read_only(&mut self, settings: &Settings, i: usize) -> Result<StudioTrees> {
-        let one = vec![self.game.trees[i].clone()];
-        let all = std::mem::replace(&mut self.game.trees, one);
+        let one = vec![self.trees[i].clone()];
+        let all = std::mem::replace(&mut self.trees, one);
         let read = self.read(settings).await;
-        self.game.trees = all;
+        self.trees = all;
         read
     }
 
@@ -113,10 +130,10 @@ impl Session {
         request: Json,
         timeout_ms: Option<u64>,
     ) -> Result<Json> {
-        let one = vec![self.game.trees[i].clone()];
-        let all = std::mem::replace(&mut self.game.trees, one);
+        let one = vec![self.trees[i].clone()];
+        let all = std::mem::replace(&mut self.trees, one);
         let reply = self.ask_for(action, request, timeout_ms).await;
-        self.game.trees = all;
+        self.trees = all;
         reply
     }
 
@@ -124,8 +141,8 @@ impl Session {
     /// in the place. Read errors stay with the command's own disk read so `pull` can still overwrite stale layouts.
     fn disk_classes(&self) -> Vec<String> {
         let mut classes = BTreeSet::new();
-        for tree in &self.game.trees {
-            let folder = self.game.root.join(&tree.disk);
+        for tree in &self.trees {
+            let folder = self.root.join(&tree.disk);
             if tree.kind == Kind::Packages || missing(tree.kind, &folder).is_some() {
                 continue;
             }
@@ -159,10 +176,10 @@ impl Session {
         let reply = self.ask("read", request.clone()).await?;
         let sent = reply["trees"]
             .as_array()
-            .filter(|a| a.len() == self.game.trees.len())
+            .filter(|a| a.len() == self.trees.len())
             .ok_or_else(|| anyhow!("the plugin didn't send one tree per [[sync]] entry"))?;
         let mut trees = Vec::new();
-        for (tree, sent) in self.game.trees.iter().zip(sent) {
+        for (tree, sent) in self.trees.iter().zip(sent) {
             let name = tree.studio.join(".");
             let node =
                 Node::from_json(&sent["tree"]).with_context(|| format!("{name} from Studio"))?;
@@ -208,14 +225,14 @@ fn strings(v: &Json) -> Vec<String> {
         .unwrap_or_default()
 }
 
-pub async fn pull(cx: &Cx, settings: &Settings, force: bool) -> Result<()> {
-    let mut session = Session::open(cx, settings).await?;
+pub async fn pull(cx: &Cx, settings: &Settings, place: Option<&str>, force: bool) -> Result<()> {
+    let mut session = Session::open(cx, settings, place).await?;
     let studio = session.read(settings).await?;
     let schema = &studio.selection.schema;
 
     // Every folder's changes first, so a refusal (a folder forge didn't make, uncommitted changes) writes nothing.
     let mut work = Vec::new();
-    for (tree, from) in session.game.trees.iter().zip(&studio.trees) {
+    for (tree, from) in session.trees.iter().zip(&studio.trees) {
         if tree.kind == Kind::Packages {
             say!(
                 "{} -> {}: packages, which disk owns: not pulled (`forge sync push` puts them in Studio)",
@@ -227,7 +244,7 @@ pub async fn pull(cx: &Cx, settings: &Settings, force: bool) -> Result<()> {
         let files =
             layout::write(&from.node, schema).with_context(|| format!("{} on disk", from.name))?;
         read_back(&from.name, &from.node, &files, schema)?;
-        let folder = session.game.root.join(&tree.disk);
+        let folder = session.root.join(&tree.disk);
         let plan = disk::plan(&folder, &files, &tree.ignore, force)
             .with_context(|| format!("can't pull {}", from.name))?;
         work.push((from, tree.disk.display().to_string(), folder, files, plan));
@@ -252,24 +269,35 @@ pub async fn pull(cx: &Cx, settings: &Settings, force: bool) -> Result<()> {
 }
 
 /// Writes the trees' sourcemap from the files, with no Studio and no forge serve.
-pub fn sourcemap(cx: &Cx, output: Option<&Path>, non_scripts: bool) -> Result<()> {
+pub fn sourcemap(
+    cx: &Cx,
+    place: Option<&str>,
+    output: Option<&Path>,
+    non_scripts: bool,
+) -> Result<()> {
     let core = cx.game("forge sync")?;
     let game = trees::read(&core)?;
-    let map = crate::sourcemap::build(&game, non_scripts)?;
+    let (place_name, _) = game.resolve_place(place)?;
+    let map = crate::sourcemap::build_place(&game, Some(place_name), non_scripts)?;
     let to = output.map_or_else(|| game.root.join("sourcemap.json"), Path::to_path_buf);
     crate::sourcemap::write(&map, &to)?;
-    say!("wrote {} ({} trees)", to.display(), game.trees.len());
+    let count = game.trees_for(place_name).len();
+    if game.multi_place {
+        say!("wrote {} ({count} trees for {place_name})", to.display());
+    } else {
+        say!("wrote {} ({count} trees)", to.display());
+    }
     Ok(())
 }
 
 /// What differs between disk and Studio, tree by tree, going from disk to Studio.
-pub async fn diff(cx: &Cx, settings: &Settings) -> Result<()> {
-    let mut session = Session::open(cx, settings).await?;
+pub async fn diff(cx: &Cx, settings: &Settings, place: Option<&str>) -> Result<()> {
+    let mut session = Session::open(cx, settings, place).await?;
     let studio = session.read(settings).await?;
     let schema = &studio.selection.schema;
     let mut total = 0;
-    for (tree, from) in session.game.trees.iter().zip(&studio.trees) {
-        let folder = session.game.root.join(&tree.disk);
+    for (tree, from) in session.trees.iter().zip(&studio.trees) {
+        let folder = session.root.join(&tree.disk);
         if let Some(why) = missing(tree.kind, &folder) {
             say!("{} -> {}: {why}", from.name, tree.disk.display());
             continue;
@@ -350,14 +378,18 @@ fn top_name(tree: &Tree) -> &str {
 
 /// Builds a copy of each tree (or only `only`, by Studio path or folder) from its files, reads the copy and compares
 /// it with the original, value by value. Prints each difference; the copies are gone afterwards.
-pub async fn check(cx: &Cx, settings: &Settings, only: Option<&str>) -> Result<()> {
-    let mut session = Session::open(cx, settings).await?;
+pub async fn check(
+    cx: &Cx,
+    settings: &Settings,
+    place: Option<&str>,
+    only: Option<&str>,
+) -> Result<()> {
+    let mut session = Session::open(cx, settings, place).await?;
     if let Some(only) = only {
         session
-            .game
             .trees
             .retain(|t| t.studio.join(".") == only || t.disk == Path::new(only));
-        if session.game.trees.is_empty() {
+        if session.trees.is_empty() {
             bail!(
                 "forge.toml has no tree {only} (give its Studio path, like StarterGui.Hud, or its folder)"
             );
@@ -367,12 +399,12 @@ pub async fn check(cx: &Cx, settings: &Settings, only: Option<&str>) -> Result<(
     let schema = &studio.selection.schema;
     let mut copies = Vec::new();
     let mut originals = Vec::new();
-    for (tree, from) in session.game.trees.iter().zip(&studio.trees) {
+    for (tree, from) in session.trees.iter().zip(&studio.trees) {
         // A packages tree's original is its files: the check is that Studio builds them whole.
         let on_disk = match tree.kind {
             Kind::Synced => layout::read(&layout::write(&from.node, schema)?, schema)?,
             Kind::Packages => {
-                let folder = session.game.root.join(&tree.disk);
+                let folder = session.root.join(&tree.disk);
                 disk_tree(tree.kind, top_name(tree), &folder, &tree.ignore, schema)
                     .with_context(|| format!("can't read {}", from.name))?
             }
@@ -446,22 +478,27 @@ pub async fn check(cx: &Cx, settings: &Settings, only: Option<&str>) -> Result<(
 
 /// Makes Studio match the files, once Apply is clicked in Studio. `from` reads the trees from another folder laid out
 /// like the game's (a backup), instead of the game's own.
-pub async fn push(cx: &Cx, settings: &Settings, from: Option<&Path>) -> Result<()> {
-    let mut session = Session::open(cx, settings).await?;
+pub async fn push(
+    cx: &Cx,
+    settings: &Settings,
+    place: Option<&str>,
+    from: Option<&Path>,
+) -> Result<()> {
+    let mut session = Session::open(cx, settings, place).await?;
     let studio = session.read(settings).await?;
     let schema = &studio.selection.schema;
     let base = match from {
         Some(dir) => {
             std::path::absolute(dir).with_context(|| format!("can't use {}", dir.display()))?
         }
-        None => session.game.root.clone(),
+        None => session.root.clone(),
     };
 
     let mut trees = Vec::new();
     let mut lines = Vec::new();
     let mut total = plan::Plan::default();
     let mut drafts = Vec::new();
-    for (tree, from_studio) in session.game.trees.iter().zip(&studio.trees) {
+    for (tree, from_studio) in session.trees.iter().zip(&studio.trees) {
         let folder = base.join(&tree.disk);
         // A backup holds every tree as Studio had it, in layout C, packages trees too.
         let kind = if from.is_some() {
@@ -503,7 +540,13 @@ pub async fn push(cx: &Cx, settings: &Settings, from: Option<&Path>) -> Result<(
         "{} changed, {} added, {} removed, {} moved",
         total.changed, total.added, total.removed, total.moved
     );
-    let backup = backup(&session.game, &studio)?;
+    let backup = backup(
+        &session.root,
+        &session.trees,
+        session.multi_place,
+        &session.place_name,
+        &studio,
+    )?;
     say!("push: {summary}");
     for l in &lines {
         say!("{l}");
@@ -530,11 +573,20 @@ pub async fn push(cx: &Cx, settings: &Settings, from: Option<&Path>) -> Result<(
     match reply["result"].as_str() {
         Some("applied") => {
             say!("applied in Studio as one change: {summary}");
-            say!(
-                "what it replaced is in {}; `forge sync push --from {}` puts it back",
-                backup.display(),
-                backup.display()
-            );
+            if session.multi_place {
+                say!(
+                    "what it replaced is in {}; `forge sync push --place {} --from {}` puts it back",
+                    backup.display(),
+                    session.place_name,
+                    backup.display()
+                );
+            } else {
+                say!(
+                    "what it replaced is in {}; `forge sync push --from {}` puts it back",
+                    backup.display(),
+                    backup.display()
+                );
+            }
         }
         Some("cancelled") => say!("cancelled in Studio: nothing changed"),
         Some("timeout") => say!(
@@ -565,12 +617,24 @@ fn overwritten_drafts(tree: &StudioTree, p: &plan::Plan) -> Vec<String> {
         .collect()
 }
 
-/// Writes Studio's trees as they are now to `.forge/backup/<time>/`, laid out like the game, so a push can put them
-/// back. `.forge/` gets a `.gitignore`, so backups never land in git.
-fn backup(game: &Game, studio: &StudioTrees) -> Result<std::path::PathBuf> {
-    let forge_dir = game.root.join(".forge");
-    let dir = forge_dir.join("backup").join(timestamp());
-    for (tree, from) in game.trees.iter().zip(&studio.trees) {
+/// Writes Studio's trees as they are now to `.forge/backup/<time>/` (or `.forge/backup/<place>-<time>/` when
+/// multi-place), laid out like the game, so a push can put them back. `.forge/` gets a `.gitignore`, so backups
+/// never land in git.
+fn backup(
+    root: &Path,
+    trees: &[Tree],
+    multi_place: bool,
+    place_name: &str,
+    studio: &StudioTrees,
+) -> Result<PathBuf> {
+    let forge_dir = root.join(".forge");
+    let folder = if multi_place {
+        format!("{place_name}-{}", timestamp())
+    } else {
+        timestamp()
+    };
+    let dir = forge_dir.join("backup").join(folder);
+    for (tree, from) in trees.iter().zip(&studio.trees) {
         let files = layout::write(&from.node, &studio.selection.schema)?;
         layout::write_files(&dir.join(&tree.disk), &files)
             .with_context(|| format!("can't write the backup in {}", dir.display()))?;
@@ -608,43 +672,92 @@ fn timestamp() -> String {
 }
 
 /// What's linked, and the scripts with an uncommitted draft.
-pub async fn status(cx: &Cx, settings: &Settings) -> Result<()> {
-    let mut session = Session::open(cx, settings).await?;
-    let reply = match session.ask("drafts", json!({})).await {
-        Ok(reply) => reply,
-        Err(err) => {
-            say!("place {}: {err:#}", session.game.place);
-            return Ok(());
-        }
+pub async fn status(cx: &Cx, settings: &Settings, place: Option<&str>) -> Result<()> {
+    let core = cx.game("forge sync")?;
+    let game = trees::read(&core)?;
+    let targets: Vec<(String, u64)> = if !core.multi_place || place.is_some() {
+        let (name, id) = core.resolve_studio_place(place)?;
+        vec![(name.to_string(), id)]
+    } else {
+        core.places
+            .iter()
+            .map(|(name, id)| (name.clone(), *id))
+            .collect()
     };
-    say!("place {}: linked to Studio", session.game.place);
-    let lists: Vec<Vec<String>> = reply["drafts"]
-        .as_array()
-        .map(|a| a.iter().map(strings).collect())
-        .unwrap_or_default();
-    for (tree, drafts) in session.game.trees.iter().zip(&lists) {
-        say!(
-            "{} -> {}: {} scripts with a draft",
-            tree.studio.join("."),
-            tree.disk.display(),
-            drafts.len()
-        );
-    }
-    let names: Vec<String> = session
-        .game
-        .trees
+    let link_ids: Vec<u64> = targets
         .iter()
-        .map(|t| t.studio.join("."))
+        .map(|(_, id)| *id)
+        .filter(|&id| id > 0)
         .collect();
-    print_drafts(names.iter().map(String::as_str).zip(&lists));
-    let clashes = crate::watch::status_lines(&session.game.root);
-    if !clashes.is_empty() {
-        say!(
-            "{} clashes held by forge sync watch (forge sync pick <number> studio|disk):",
-            clashes.len()
-        );
-        for c in clashes {
-            say!("  {c}");
+    let mut link = if link_ids.is_empty() {
+        None
+    } else {
+        Some(forge_core::session::link(cx, settings, &link_ids).await?)
+    };
+
+    for (place_name, place_id) in targets {
+        let label = if core.multi_place {
+            format!("{place_name} (place {place_id})")
+        } else {
+            format!("place {place_id}")
+        };
+        let trees = game.trees_for(&place_name);
+        if place_id == 0 {
+            say!(
+                "{label}: no place id set in {} (set it from Studio)",
+                forge_core::game::FILE_NAME
+            );
+        } else if trees.is_empty() {
+            say!("{label}: no [[sync]] trees");
+        } else {
+            let paths: Vec<&Vec<String>> = trees.iter().map(|t| &t.studio).collect();
+            let request = json!({
+                "tool": "sync",
+                "action": "drafts",
+                "trees": paths,
+            });
+            match link
+                .as_mut()
+                .expect("link opened for non-zero place")
+                .ask_studio_for(place_id, request, None)
+                .await
+            {
+                Ok(reply) => {
+                    say!("{label}: linked to Studio");
+                    let lists: Vec<Vec<String>> = reply["drafts"]
+                        .as_array()
+                        .map(|a| a.iter().map(strings).collect())
+                        .unwrap_or_default();
+                    for (tree, drafts) in trees.iter().zip(&lists) {
+                        say!(
+                            "{} -> {}: {} scripts with a draft",
+                            tree.studio.join("."),
+                            tree.disk.display(),
+                            drafts.len()
+                        );
+                    }
+                    let names: Vec<String> = trees.iter().map(|t| t.studio.join(".")).collect();
+                    print_drafts(names.iter().map(String::as_str).zip(&lists));
+                }
+                Err(err) => say!("{label}: {err:#}"),
+            }
+        }
+        let clashes = crate::watch::status_lines(&core.root, core.multi_place, &place_name);
+        if !clashes.is_empty() {
+            if core.multi_place {
+                say!(
+                    "{} clashes held for {place_name} by forge sync watch (forge sync pick --place {place_name} <number> studio|disk):",
+                    clashes.len()
+                );
+            } else {
+                say!(
+                    "{} clashes held by forge sync watch (forge sync pick <number> studio|disk):",
+                    clashes.len()
+                );
+            }
+            for c in clashes {
+                say!("  {c}");
+            }
         }
     }
     Ok(())

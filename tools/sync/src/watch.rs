@@ -33,9 +33,22 @@ use crate::{diff, disk, layout, push as plan};
 const TICK: Duration = Duration::from_millis(50);
 
 /// The clashes a running watch holds, where `forge sync status` and `forge sync pick` read them.
-const CLASHES_FILE: &str = ".forge/clashes.json";
+fn clashes_file(multi_place: bool, place: &str) -> String {
+    if multi_place {
+        format!(".forge/clashes-{place}.json")
+    } else {
+        ".forge/clashes.json".to_string()
+    }
+}
+
 /// Picks waiting for the running watch to apply.
-const PICKS_FILE: &str = ".forge/picks.json";
+fn picks_file(multi_place: bool, place: &str) -> String {
+    if multi_place {
+        format!(".forge/picks-{place}.json")
+    } else {
+        ".forge/picks.json".to_string()
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HeldClash {
@@ -69,15 +82,15 @@ struct Tree {
     clashes: Vec<Clash>,
 }
 
-pub async fn watch(cx: &Cx, settings: &Settings) -> Result<()> {
-    let mut session = Session::open(cx, settings).await?;
+pub async fn watch(cx: &Cx, settings: &Settings, place: Option<&str>) -> Result<()> {
+    let mut session = Session::open(cx, settings, place).await?;
     let studio = session.read(settings).await?;
     let schema = studio.selection.schema.clone();
 
     // Watch starts from Studio and the files agreeing, so there's a state to merge against.
     let mut trees = Vec::new();
-    for (t, from) in session.game.trees.iter().zip(&studio.trees) {
-        let folder = session.game.root.join(&t.disk);
+    for (t, from) in session.trees.iter().zip(&studio.trees) {
+        let folder = session.root.join(&t.disk);
         if let Some(why) = crate::commands::missing(t.kind, &folder) {
             bail!("{} has no files to watch: {why}", from.name);
         }
@@ -114,7 +127,7 @@ pub async fn watch(cx: &Cx, settings: &Settings) -> Result<()> {
     let mut events = client::connect(settings, cx.settings_file(), None, false)
         .await?
         .ok_or_else(|| anyhow!("forge serve stopped"))?;
-    events.subscribe(session.game.place).await?;
+    events.subscribe(session.place).await?;
 
     // The files: each change lands here as the tree it belongs to.
     let (tx, mut changed_files) = tokio::sync::mpsc::unbounded_channel::<usize>();
@@ -134,12 +147,21 @@ pub async fn watch(cx: &Cx, settings: &Settings) -> Result<()> {
             .with_context(|| format!("can't watch {}", t.folder.display()))?;
     }
 
-    let root = session.game.root.clone();
-    save_clashes(&root, &trees)?;
-    say!(
-        "watching {} trees: Studio and the files stay in step until Ctrl+C",
-        trees.len()
-    );
+    let root = session.root.clone();
+    let multi_place = session.multi_place;
+    let place_name = session.place_name.clone();
+    save_clashes(&root, multi_place, &place_name, &trees)?;
+    if multi_place {
+        say!(
+            "watching {} trees for {place_name}: Studio and the files stay in step until Ctrl+C",
+            trees.len()
+        );
+    } else {
+        say!(
+            "watching {} trees: Studio and the files stay in step until Ctrl+C",
+            trees.len()
+        );
+    }
     let mut disk_quiet: BTreeMap<usize, Instant> = BTreeMap::new();
     let mut studio_dirty: Vec<usize> = Vec::new();
     let mut tick = tokio::time::interval(TICK);
@@ -161,7 +183,7 @@ pub async fn watch(cx: &Cx, settings: &Settings) -> Result<()> {
                 let mut due: Vec<usize> = std::mem::take(&mut studio_dirty);
                 due.extend(disk_quiet.iter().filter(|(_, at)| at.elapsed() >= quiet).map(|(i, _)| *i));
                 disk_quiet.retain(|_, at| at.elapsed() < quiet);
-                if apply_picks(&root, &mut trees)? {
+                if apply_picks(&root, multi_place, &place_name, &mut trees)? {
                     due.extend(0..trees.len());
                 }
                 due.sort_unstable();
@@ -174,7 +196,7 @@ pub async fn watch(cx: &Cx, settings: &Settings) -> Result<()> {
             }
             _ = tokio::signal::ctrl_c() => {
                 let _ = session.ask("unwatch", json!({})).await;
-                let _ = std::fs::remove_file(root.join(CLASHES_FILE));
+                let _ = std::fs::remove_file(root.join(clashes_file(multi_place, &place_name)));
                 say!("stopped watching");
                 return Ok(());
             }
@@ -238,8 +260,8 @@ async fn reconcile(
             );
         }
         t.clashes = m.clashes;
-        let root = session.game.root.clone();
-        save_clashes(&root, trees)?;
+        let root = session.root.clone();
+        save_clashes(&root, session.multi_place, &session.place_name, trees)?;
         let lines = clash_lines(&held(trees));
         session.ask("clashes", json!({ "lines": lines })).await?;
     }
@@ -323,8 +345,8 @@ fn clash_lines(clashes: &[HeldClash]) -> Vec<String> {
         .collect()
 }
 
-fn save_clashes(root: &Path, trees: &[Tree]) -> Result<()> {
-    let path = root.join(CLASHES_FILE);
+fn save_clashes(root: &Path, multi_place: bool, place: &str, trees: &[Tree]) -> Result<()> {
+    let path = root.join(clashes_file(multi_place, place));
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
         std::fs::write(
@@ -337,8 +359,8 @@ fn save_clashes(root: &Path, trees: &[Tree]) -> Result<()> {
 }
 
 /// The clashes a running watch holds, if one runs here.
-pub fn read_clashes(root: &Path) -> Vec<HeldClash> {
-    std::fs::read_to_string(root.join(CLASHES_FILE))
+pub fn read_clashes(root: &Path, multi_place: bool, place: &str) -> Vec<HeldClash> {
+    std::fs::read_to_string(root.join(clashes_file(multi_place, place)))
         .ok()
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or_default()
@@ -346,8 +368,8 @@ pub fn read_clashes(root: &Path) -> Vec<HeldClash> {
 
 /// A pick settles a clash by moving the agreed state to the losing side's value: the next merge then sees only the
 /// winning side as changed, and sends its value across.
-fn apply_picks(root: &Path, trees: &mut [Tree]) -> Result<bool> {
-    let path = root.join(PICKS_FILE);
+fn apply_picks(root: &Path, multi_place: bool, place: &str, trees: &mut [Tree]) -> Result<bool> {
+    let path = root.join(picks_file(multi_place, place));
     let Ok(text) = std::fs::read_to_string(&path) else {
         return Ok(false);
     };
@@ -393,22 +415,23 @@ fn apply_picks(root: &Path, trees: &mut [Tree]) -> Result<bool> {
 }
 
 /// `forge sync pick <n> studio|disk`: the running watch applies it on its next tick.
-pub fn pick(number: usize, side: &str) -> Result<()> {
+pub fn pick(number: usize, side: &str, place: Option<&str>) -> Result<()> {
     if side != "studio" && side != "disk" {
         bail!("pick a side: studio or disk");
     }
     let cwd = std::env::current_dir()?;
     let path =
         forge_core::game::find(&cwd).ok_or_else(|| anyhow!("no forge.toml here or above"))?;
-    let root = path.parent().unwrap_or(&cwd).to_path_buf();
-    let clashes = read_clashes(&root);
+    let core = forge_core::game::load(&path, &[&crate::tool::SYNC])?;
+    let (place_name, _) = core.resolve_place(place)?;
+    let clashes = read_clashes(&core.root, core.multi_place, place_name);
     let Some(h) = number.checked_sub(1).and_then(|n| clashes.get(n)) else {
         bail!(
             "there's no clash {number}: {} held (`forge sync status` lists them, while watch runs)",
             clashes.len()
         );
     };
-    let picks_path = root.join(PICKS_FILE);
+    let picks_path = core.root.join(picks_file(core.multi_place, place_name));
     let mut picks: Vec<Pick> = std::fs::read_to_string(&picks_path)
         .ok()
         .and_then(|s| serde_json::from_str(&s).ok())
@@ -430,6 +453,42 @@ pub fn pick(number: usize, side: &str) -> Result<()> {
 }
 
 /// Lines for `forge sync status`: the clashes a running watch holds.
-pub fn status_lines(root: &Path) -> Vec<String> {
-    clash_lines(&read_clashes(root))
+pub fn status_lines(root: &Path, multi_place: bool, place: &str) -> Vec<String> {
+    clash_lines(&read_clashes(root, multi_place, place))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clashes_and_picks_are_scoped_per_place_when_multi_place() {
+        assert_eq!(clashes_file(false, "main"), ".forge/clashes.json");
+        assert_eq!(picks_file(false, "main"), ".forge/picks.json");
+        assert_eq!(clashes_file(true, "hub"), ".forge/clashes-hub.json");
+        assert_eq!(picks_file(true, "hub"), ".forge/picks-hub.json");
+
+        let root = std::env::temp_dir().join(format!("forge-watch-scope-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let trees = vec![Tree {
+            name: "StarterGui.Hud".into(),
+            folder: root.join("hud"),
+            kind: Kind::Synced,
+            ignore: Ignore::default(),
+            base: BTreeMap::new(),
+            studio: BTreeMap::new(),
+            disk: BTreeMap::new(),
+            clashes: vec![Clash {
+                path: "Main".into(),
+                what: "Size".into(),
+                studio: Some("[0, 1, 0, 1]".into()),
+                disk: Some("[0, 2, 0, 2]".into()),
+            }],
+        }];
+        save_clashes(&root, true, "hub", &trees).unwrap();
+        assert_eq!(status_lines(&root, true, "hub").len(), 1);
+        assert!(status_lines(&root, true, "mission").is_empty());
+        assert!(status_lines(&root, false, "main").is_empty());
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

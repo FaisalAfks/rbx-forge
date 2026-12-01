@@ -132,3 +132,110 @@ fn a_lone_init_script_in_its_folder_maps_to_that_file() {
     );
     assert_eq!(at(server, &["Leaf"]).files, ["src/Leaf.luau"]);
 }
+
+#[test]
+fn multi_place_sourcemap_filters_by_place_and_allows_zero_id() {
+    let root = std::env::temp_dir().join(format!("forge-sourcemap-multi-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("shared")).unwrap();
+    std::fs::create_dir_all(root.join("places/hub/server")).unwrap();
+    std::fs::create_dir_all(root.join("places/mission/server")).unwrap();
+    std::fs::write(
+        root.join("forge.toml"),
+        r#"
+[places]
+hub = 100
+mission = 0
+
+[[sync]]
+studio = "ReplicatedStorage.Shared"
+disk = "shared"
+
+[[sync]]
+studio = "ServerScriptService.Boot"
+disk = "places/hub/server"
+places = ["hub"]
+
+[[sync]]
+studio = "ServerScriptService.Boot"
+disk = "places/mission/server"
+places = ["mission"]
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("shared/_.toml"),
+        "name = \"Shared\"\nclass = \"Folder\"\n",
+    )
+    .unwrap();
+    std::fs::write(root.join("shared/Util.luau"), "return {}\n").unwrap();
+    std::fs::write(
+        root.join("places/hub/server/_.toml"),
+        "name = \"Boot\"\nclass = \"Folder\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("places/hub/server/HubMain.server.luau"),
+        "print('hub')\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("places/mission/server/_.toml"),
+        "name = \"Boot\"\nclass = \"Folder\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("places/mission/server/MissionMain.server.luau"),
+        "print('mission')\n",
+    )
+    .unwrap();
+
+    let core =
+        forge_core::game::load(&root.join("forge.toml"), &[&forge_sync::tool::SYNC]).unwrap();
+    let g = trees::read(&core).unwrap();
+
+    let err = sourcemap::build_place(&g, None, false)
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("hub") && err.contains("mission"), "{err}");
+    assert!(sourcemap::build_place(&g, Some("other"), false).is_err());
+
+    let hub_map = sourcemap::build_place(&g, Some("hub"), false).unwrap();
+    assert_eq!(
+        at(&hub_map, &["ReplicatedStorage", "Shared", "Util"]).files,
+        ["shared/Util.luau"]
+    );
+    assert_eq!(
+        at(&hub_map, &["ServerScriptService", "Boot", "HubMain"]).files,
+        ["places/hub/server/HubMain.server.luau"]
+    );
+    assert!(
+        at(&hub_map, &["ServerScriptService", "Boot"])
+            .children
+            .iter()
+            .all(|c| c.name != "MissionMain")
+    );
+
+    // Place id 0 still builds a sourcemap offline.
+    let mission_map = sourcemap::build_place(&g, Some("mission"), false).unwrap();
+    assert_eq!(
+        at(&mission_map, &["ReplicatedStorage", "Shared", "Util"]).files,
+        ["shared/Util.luau"]
+    );
+    assert_eq!(
+        at(
+            &mission_map,
+            &["ServerScriptService", "Boot", "MissionMain"]
+        )
+        .files,
+        ["places/mission/server/MissionMain.server.luau"]
+    );
+    assert!(
+        at(&mission_map, &["ServerScriptService", "Boot"])
+            .children
+            .iter()
+            .all(|c| c.name != "HubMain")
+    );
+
+    let _ = std::fs::remove_dir_all(&root);
+}

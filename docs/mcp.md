@@ -19,13 +19,13 @@ Start the client in the game's repo, or give each tool `repo`: the game's folder
 
 | Tool | Runs | Changes |
 |---|---|---|
-| `status` | `forge status` and `forge sync status` | nothing |
-| `pull` (`force`) | `forge sync pull` | the game's files |
-| `diff` | `forge sync diff` | nothing |
-| `push` | `forge sync push` | Studio, **only after Apply** (below) |
-| `check` (`tree`) | `forge sync check` | nothing (its copy is taken away) |
-| `clashes` | `forge sync status` | nothing |
-| `pick` (`number`, `side`) | `forge sync pick` | a clash a running watch holds |
+| `status` (`place`) | `forge status` and `forge sync status` | nothing |
+| `pull` (`place`, `force`) | `forge sync pull` | the game's files |
+| `diff` (`place`) | `forge sync diff` | nothing |
+| `push` (`place`) | `forge sync push` | Studio, **only after Apply** (below) |
+| `check` (`place`, `tree`) | `forge sync check` | nothing (its copy is taken away) |
+| `clashes` (`place`) | `forge sync status` | nothing |
+| `pick` (`place`, `number`, `side`) | `forge sync pick` | a clash a running watch holds |
 
 `watch` isn't a tool: it runs until stopped, so it belongs in a terminal.
 

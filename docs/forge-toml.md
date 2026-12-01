@@ -6,7 +6,7 @@ Each game's repo has a `forge.toml` at its root. It's the only place game-specif
 knows about one game. Commands find it the way git finds a repo: in the current folder or the nearest one above it.
 
 ```toml
-# The place id, as Studio shows it.
+# One place: its id, as Studio shows it.
 place = 123456789012345
 
 # One [[sync]] per part of the place to keep on disk.
@@ -29,11 +29,40 @@ disk = "Packages"
 kind = "packages"             # what `wally install` made: disk owns it, forge only pushes (sync/packages.md)
 ```
 
+### Several places in one repo
+
+A game made of several places (a hub and mission places, say) names them in `[places]` instead of `place`:
+
+```toml
+[places]
+hub = 136057330719264
+mission = 0                   # 0 when not published yet: offline commands (config, sourcemap) still work
+
+[[sync]]
+studio = "ReplicatedStorage.Shared"
+disk = "src/shared"           # no `places`: syncs to every place in [places]
+
+[[sync]]
+studio = "ServerScriptService.Boot"
+disk = "src/places/hub/server"
+places = ["hub"]              # syncs only to `hub`
+
+[[sync]]
+studio = "ServerScriptService.Boot"
+disk = "src/places/mission/server"
+places = ["mission"]
+```
+
 Rules, checked whenever forge reads the file:
-- `place` is a number above 0.
+- `place` is a number above 0. `[places]` maps each place name to a place id (`0` or above, with no duplicate non-zero
+  ids). A file has `place` or `[places]`, never both, and `[places]` can't be empty.
+- Place names use letters, digits, `-` or `_`, starting with a letter or digit.
 - A Studio path names something inside a service, not the whole service.
 - A disk path is a folder inside the repo: no `..`, no drive or leading `/`.
-- No two entries overlap, in Studio or on disk, so no file is written from two places.
+- `places` on a `[[sync]]` entry lists which places in `[places]` get that tree; leaving it out syncs the tree to every
+  place. An empty `places = []` or an unknown place name is an error.
+- Within each place, no two entries overlap, in Studio or on disk, so no file is written from two places. Two different
+  places can each sync the same Studio path (like `ServerScriptService.Boot`) from different disk folders.
 - `kind`, when given, is `"packages"`.
 - `ignore`, when given, is a list of patterns, as in `.gitignore`: one without a `/` matches a file's name in any
   folder (`*.md`), one with a `/` its whole path in the tree's folder (`docs/**`). `*` and `?` stay within a name, `**`
@@ -41,7 +70,7 @@ Rules, checked whenever forge reads the file:
   a packages tree has none. Matching files are never read, written or removed.
 - Unknown keys are errors, so a typo never silently does nothing.
 
-`forge config` prints the file forge found, with its place and trees.
+`forge config` prints the file forge found, with its places and trees.
 
 ## forge's own settings
 

@@ -350,3 +350,174 @@ fn check_reports_each_value_the_copy_lost() {
     assert!(!ok);
     assert!(out.contains("forge.toml has no tree Nope"), "{out}");
 }
+
+impl Server {
+    /// A stand-in plugin on `place` returning a custom tree list per `read` and custom drafts per `drafts`.
+    fn studio_with(
+        &self,
+        place: u64,
+        trees_reply: Json,
+        drafts_reply: Json,
+    ) -> mpsc::Receiver<Json> {
+        let stream = TcpStream::connect(("127.0.0.1", self.port)).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(30)))
+            .unwrap();
+        let (mut ws, _) =
+            tungstenite::client(format!("ws://127.0.0.1:{}", self.port), stream).unwrap();
+        let hello = json!({ "op": "hello", "role": "studio", "protocol": PROTOCOL, "plugin": env!("CARGO_PKG_VERSION"),
+                            "session": format!("S{place}"), "place": place, "game": 9, "name": format!("Place{place}") });
+        ws.send(Message::text(hello.to_string())).unwrap();
+        let welcome = ws.read().unwrap().into_text().unwrap().to_string();
+        assert!(welcome.contains("welcome"), "{welcome}");
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            while let Ok(frame) = ws.read() {
+                let Ok(text) = frame.into_text() else {
+                    continue;
+                };
+                let Ok(message) = serde_json::from_str::<Json>(text.as_str()) else {
+                    continue;
+                };
+                if message["op"] != "request" {
+                    continue;
+                }
+                let request = message["request"].clone();
+                let reply = match request["action"].as_str() {
+                    Some("classes") => json!({ "classes": {
+                        "Folder": [prop("Name", "Instance", "string", true, true)],
+                        "Frame": [prop("Name", "Instance", "string", true, true), prop("Size", "GuiObject", "UDim2", true, true)],
+                        "ModuleScript": [prop("Name", "Instance", "string", true, true),
+                                         prop("RunContext", "BaseScript", "Enum", true, false)],
+                    } }),
+                    Some("drafts") => drafts_reply.clone(),
+                    Some("push") => json!({ "result": "applied" }),
+                    _ => trees_reply.clone(),
+                };
+                let answer = json!({ "op": "reply", "id": message["id"], "reply": reply });
+                if ws.send(Message::text(answer.to_string())).is_err() {
+                    break;
+                }
+                let _ = tx.send(request);
+            }
+        });
+        rx
+    }
+}
+
+fn two_trees(label: &str) -> Json {
+    json!({ "trees": [
+        { "ms": 1, "tree": {
+            "id": 1, "class": "Folder", "name": "Shared", "properties": {}, "attributes": [], "tags": [],
+            "children": [{ "id": 2, "class": "ModuleScript", "name": "Util", "properties": [], "attributes": [],
+                           "tags": [], "source": "return 1\n" }]
+        }, "drafts": [] },
+        { "ms": 1, "tree": {
+            "id": 3, "class": "Frame", "name": "Hud",
+            "properties": { "Size": { "type": "UDim2", "value": [0, 100, 0, 50] } }, "attributes": [], "tags": [],
+            "children": [{ "id": 4, "class": "ModuleScript", "name": "Main", "properties": [], "attributes": [],
+                           "tags": [], "source": format!("return {label:?}\n") }]
+        }, "drafts": [] }
+    ] })
+}
+
+#[test]
+fn multi_place_pull_status_and_push_backup_scope_by_place() {
+    let server = Server::new("multi");
+    let repo = server.dir.join("multi");
+    std::fs::create_dir_all(&repo).unwrap();
+    std::fs::write(
+        repo.join("forge.toml"),
+        r#"
+[places]
+hub = 42
+mission = 43
+draft = 0
+
+[[sync]]
+studio = "ReplicatedStorage.Shared"
+disk = "shared"
+
+[[sync]]
+studio = "StarterGui.Hud"
+disk = "places/hub/hud"
+places = ["hub"]
+
+[[sync]]
+studio = "StarterGui.Hud"
+disk = "places/mission/hud"
+places = ["mission"]
+"#,
+    )
+    .unwrap();
+
+    // Omitting --place fails on pull/diff/push/check; id 0 fails on Studio commands.
+    for cmd in ["pull", "diff", "push", "check"] {
+        let (ok, out) = server.forge(&["sync", cmd], &repo);
+        assert!(!ok, "{cmd}: {out}");
+        assert!(
+            out.contains("hub") && out.contains("mission"),
+            "{cmd}: {out}"
+        );
+
+        let (ok, out) = server.forge(&["sync", cmd, "--place", "draft"], &repo);
+        assert!(!ok, "{cmd} draft: {out}");
+        assert!(
+            out.contains("id 0") && out.contains("Studio"),
+            "{cmd}: {out}"
+        );
+    }
+
+    assert!(server.forge(&["status"], &repo).0);
+    let _hub = server.studio_with(42, two_trees("hub"), json!({ "drafts": [[], []] }));
+    let _mission = server.studio_with(
+        43,
+        two_trees("mission"),
+        json!({ "drafts": [[], ["StarterGui.Hud.Main"]] }),
+    );
+
+    // Pull each place independently; shared + place-specific folders land cleanly.
+    let (ok, out) = server.forge(&["sync", "pull", "--place", "hub"], &repo);
+    assert!(ok, "{out}");
+    assert_eq!(
+        std::fs::read_to_string(repo.join("places/hub/hud/Main.luau")).unwrap(),
+        "return \"hub\"\n"
+    );
+    assert!(!repo.join("places/mission/hud/Main.luau").exists());
+
+    let (ok, out) = server.forge(&["sync", "pull", "--place", "mission"], &repo);
+    assert!(ok, "{out}");
+    assert_eq!(
+        std::fs::read_to_string(repo.join("places/mission/hud/Main.luau")).unwrap(),
+        "return \"mission\"\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(repo.join("shared/Util.luau")).unwrap(),
+        "return 1\n"
+    );
+
+    // sync status without --place reports every place, including place 0.
+    let (ok, out) = server.forge(&["sync", "status"], &repo);
+    assert!(ok, "{out}");
+    assert!(out.contains("draft (place 0): no place id set"), "{out}");
+    assert!(out.contains("hub (place 42): linked to Studio"), "{out}");
+    assert!(
+        out.contains("mission (place 43): linked to Studio"),
+        "{out}"
+    );
+    assert!(out.contains("StarterGui.Hud.Main"), "{out}");
+
+    // push scopes backup under .forge/backup/<place>-<time>/.
+    std::fs::write(repo.join("places/hub/hud/Main.luau"), "return \"edited\"\n").unwrap();
+    let (ok, out) = server.forge(&["sync", "push", "--place", "hub"], &repo);
+    assert!(ok, "{out}");
+    assert!(out.contains("applied in Studio"), "{out}");
+    let backups: Vec<String> = std::fs::read_dir(repo.join(".forge/backup"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert!(
+        backups.iter().any(|name| name.starts_with("hub-")),
+        "{backups:?}"
+    );
+}

@@ -88,10 +88,10 @@ is told to reinstall.)
 | op | From | Fields | Answer |
 |---|---|---|---|
 | `hello` | plugin | `role = "studio"`, `protocol`, `plugin` (the forge version that packed it), `session` (made up at plugin start), `place` (`game.PlaceId`, 0 if never published), `game` (`game.GameId`), `name` (`game.Name`) | `welcome` |
-| `hello` | command | `role = "cli"`, `protocol`, `version`, `repo`: `{ root, place }` of the `forge.toml` it runs under, or null | `welcome` |
+| `hello` | command | `role = "cli"`, `protocol`, `version`, `repo`: `{ root, place, places }` of the `forge.toml` it runs under, or null | `welcome` |
 | `welcome` | server | `server = "forge"`, `version`, `protocol` | |
 | `error` | server | `message` | |
-| `status` | command | | `status_report`: `version`, `port`, `studios` (each: `session`, `place`, `game`, `name`, `plugin`, `connected_secs`), `repos` (each: `root`, `place`), `refused` (each: `place`, `message`: a plugin turned away, for an old protocol, until one on that place links) |
+| `status` | command | | `status_report`: `version`, `port`, `studios` (each: `session`, `place`, `game`, `name`, `plugin`, `connected_secs`), `repos` (each: `root`, `place`, `places`), `refused` (each: `place`, `message`: a plugin turned away, for an old protocol, until one on that place links) |
 | `stop` | command | | `stopping`, then the server closes every connection and exits |
 | `subscribe` | command | `place` | `subscribed`, then an `event` (`place`, `event`) for each `notify` from that place's plugin, until the command leaves |
 | `notify` | plugin | `event` | (passed on to subscribers) |

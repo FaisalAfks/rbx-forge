@@ -214,10 +214,17 @@ fn status_text(report: &StatusReport) -> String {
             "studio: place {} (game {}) {:?}, linked {} s",
             s.place, s.game, s.name, s.connected_secs
         );
-        match report.repos.iter().find(|r| r.place == s.place) {
+        match report
+            .repos
+            .iter()
+            .find_map(|r| r.place_name(s.place).map(|name| (r, name)))
+        {
             _ if s.place == 0 => out.push_str("  repo: none (the place was never published)\n"),
-            Some(r) => {
+            Some((r, _)) if r.is_single_default() => {
                 let _ = writeln!(out, "  repo: {}", r.root);
+            }
+            Some((r, name)) => {
+                let _ = writeln!(out, "  repo: {} ({name})", r.root);
             }
             None => {
                 let _ = writeln!(
@@ -239,12 +246,25 @@ fn status_text(report: &StatusReport) -> String {
         let _ = writeln!(out, "refused: a Studio on place {}: {}", r.place, r.message);
     }
     for r in &report.repos {
-        if !report.studios.iter().any(|s| s.place == r.place) {
-            let _ = writeln!(
-                out,
-                "repo with no Studio open: {} (place {})",
-                r.root, r.place
-            );
+        if r.is_single_default() {
+            let id = if r.places.is_empty() {
+                r.place
+            } else {
+                r.places.values().copied().next().unwrap_or(r.place)
+            };
+            if !report.studios.iter().any(|s| s.place == id) {
+                let _ = writeln!(out, "repo with no Studio open: {} (place {id})", r.root);
+            }
+        } else {
+            for (name, &id) in &r.places {
+                if id == 0 || !report.studios.iter().any(|s| s.place == id) {
+                    let _ = writeln!(
+                        out,
+                        "repo with no Studio open: {} ({name}, place {id})",
+                        r.root
+                    );
+                }
+            }
         }
     }
     out
@@ -295,7 +315,18 @@ game: no {} in {} or above it",
 game: {}",
                 path.display()
             );
-            say!("place = {}", g.place);
+            if g.multi_place {
+                say!("places:");
+                for (name, id) in &g.places {
+                    if *id == 0 {
+                        say!("  {name} = 0 (not set yet)");
+                    } else {
+                        say!("  {name} = {id}");
+                    }
+                }
+            } else {
+                say!("place = {}", g.sole_place().map_or(0, |(_, id)| id));
+            }
             for tool in TOOLS {
                 for line in tool.game_lines(&g)? {
                     say!("{line}");

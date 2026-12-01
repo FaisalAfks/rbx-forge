@@ -222,3 +222,49 @@ fn plugin_install_writes_the_file_where_asked() {
     assert!(xml.contains("<roblox"), "not a model file");
     assert!(xml.contains("ModuleScript"));
 }
+
+#[test]
+fn status_matches_multi_place_repo_across_all_places() {
+    let server = Server::new("multi-status");
+    let repo = server.dir.join("multi");
+    std::fs::create_dir_all(&repo).unwrap();
+    std::fs::write(
+        repo.join("forge.toml"),
+        "[places]\nhub = 42\nmission = 43\ndraft = 0\n",
+    )
+    .unwrap();
+
+    assert!(server.forge(&["status"], &repo).status.success());
+    let (_hub, _) = server.studio(42, PROTOCOL);
+    let (mission, _) = server.studio(43, PROTOCOL);
+
+    let out = text(&server.forge(&["status"], &repo));
+    assert!(
+        out.contains(&format!("repo: {} (hub)", repo.display())),
+        "{out}"
+    );
+    assert!(
+        out.contains(&format!("repo: {} (mission)", repo.display())),
+        "{out}"
+    );
+    assert!(
+        out.contains(&format!(
+            "repo with no Studio open: {} (draft, place 0)",
+            repo.display()
+        )),
+        "{out}"
+    );
+    assert!(!out.contains("(hub, place 42)"), "{out}");
+
+    drop(mission);
+    // Give the server a moment to see mission disconnect.
+    std::thread::sleep(Duration::from_millis(100));
+    let out = text(&server.forge(&["status"], &repo));
+    assert!(
+        out.contains(&format!(
+            "repo with no Studio open: {} (mission, place 43)",
+            repo.display()
+        )),
+        "{out}"
+    );
+}

@@ -90,6 +90,22 @@ fn an_mcp_client_lists_the_tools_and_gets_errors_back() {
     let text = diff["result"]["content"][0]["text"].as_str().unwrap();
     assert!(text.contains("no Studio with place 42"), "{text}");
 
+    // Multi-place repo forwards `place` to the underlying command.
+    let multi = dir.join("multi");
+    std::fs::create_dir_all(&multi).unwrap();
+    std::fs::write(
+        multi.join("forge.toml"),
+        "[places]\nhub = 42\nmission = 43\n\n[[sync]]\nstudio = \"StarterGui.Hud\"\ndisk = \"ui/hud\"\n",
+    )
+    .unwrap();
+    send(
+        json!({ "jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": { "name": "diff", "arguments": { "repo": multi.to_str().unwrap(), "place": "mission" } } }),
+    );
+    let multi_diff = reply(4);
+    assert_eq!(multi_diff["result"]["isError"], true, "{multi_diff}");
+    let text = multi_diff["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(text.contains("no Studio with place 43"), "{text}");
+
     drop(send);
     let _ = child.kill();
     let _ = child.wait();

@@ -6,6 +6,11 @@
 
 - Point `forge sync sourcemap` at `<name>/init.luau` (and `.server`/`.client`) when a script sits in its own folder with no children (#91)
 - Ask Studio for reflection data for classes found on disk too, so reading or pushing instances not currently in Studio (such as `WeldConstraint` or `Weld`) succeeds (#92)
+- Several places can now share one repo (#88): `[places]` in `forge.toml` maps place names to place ids (allowing `0`
+  for unpublished places on offline commands like `forge config` and `forge sync sourcemap`), `[[sync]]` takes an
+  optional `places` list (omitted syncs to every place, with overlaps checked per place), `forge sync` commands and
+  MCP tools take `--place <name>` (`forge sync status` without `--place` reports all places), `forge status` matches
+  all place ids in a repo, and backups and watch clashes/picks under `.forge/` are scoped per place.
 
 ## 0.2.0 - 2026-11-12
 

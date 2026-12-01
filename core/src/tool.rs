@@ -84,11 +84,16 @@ impl Cx {
         })
     }
 
-    /// The game repo the command runs in, so the server can match its place to a Studio.
+    /// The game repo the command runs in, so the server can match its places to Studios.
     pub fn this_repo(&self) -> Result<Option<Repo>> {
         Ok(self.game_here()?.map(|g| Repo {
             root: g.root.display().to_string(),
-            place: g.place,
+            place: if g.multi_place {
+                0
+            } else {
+                g.sole_place().map_or(0, |(_, id)| id)
+            },
+            places: g.places,
         }))
     }
 }

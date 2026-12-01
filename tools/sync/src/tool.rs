@@ -20,26 +20,47 @@ pub struct SyncTool;
 enum SyncCommand {
     /// Write each tree in forge.toml from the Studio that has the place open to its folder.
     Pull {
+        /// Which place in forge.toml (required when the repo has several places).
+        #[arg(long)]
+        place: Option<String>,
         /// Pull into a folder forge didn't make, leave files forge doesn't write, and write over uncommitted changes.
         #[arg(long)]
         force: bool,
     },
     /// Say whether the game's Studio is linked, and list scripts with an uncommitted draft.
-    Status,
+    Status {
+        /// Which place in forge.toml (for multi-place repos; leave out for all).
+        #[arg(long)]
+        place: Option<String>,
+    },
     /// List what differs between Studio and the files: instances added, removed and moved, changed values, and
     /// scripts with the lines changed.
-    Diff,
+    Diff {
+        /// Which place in forge.toml (required when the repo has several places).
+        #[arg(long)]
+        place: Option<String>,
+    },
     /// Build a copy of each tree in Studio from its files, read it back, and compare it with the original value by
     /// value. The copy is gone afterwards and nothing else changes.
     Check {
+        /// Which place in forge.toml (required when the repo has several places).
+        #[arg(long)]
+        place: Option<String>,
         /// Only this tree: its Studio path (StarterGui.Hud) or its folder.
         tree: Option<String>,
     },
     /// Keep Studio and the files in step both ways until Ctrl+C. A value both sides changed differently is held as a
     /// clash until a side is picked.
-    Watch,
+    Watch {
+        /// Which place in forge.toml (required when the repo has several places).
+        #[arg(long)]
+        place: Option<String>,
+    },
     /// Settle a clash a running watch holds: keep Studio's value or the files'.
     Pick {
+        /// Which place in forge.toml (required when the repo has several places).
+        #[arg(long)]
+        place: Option<String>,
         /// The clash's number, as `forge sync status` lists them.
         number: usize,
         /// studio or disk: the side whose value wins.
@@ -47,6 +68,9 @@ enum SyncCommand {
     },
     /// Write a sourcemap.json of the trees for luau-lsp and selene, from the files alone (no Studio needed).
     Sourcemap {
+        /// Which place in forge.toml (required when the repo has several places).
+        #[arg(long)]
+        place: Option<String>,
         /// Where to write it. By default sourcemap.json in the game's folder.
         #[arg(long)]
         output: Option<PathBuf>,
@@ -56,6 +80,9 @@ enum SyncCommand {
     },
     /// Make Studio match the files. The plan shows in Studio, and nothing changes until Apply is clicked there.
     Push {
+        /// Which place in forge.toml (required when the repo has several places).
+        #[arg(long)]
+        place: Option<String>,
         /// Push the trees from this folder (laid out like the game's, such as a backup) instead of the game's own.
         #[arg(long)]
         from: Option<PathBuf>,
@@ -77,25 +104,37 @@ impl Tool for SyncTool {
 
     fn run(&self, cx: &Cx, matches: &clap::ArgMatches) -> Result<()> {
         let command = SyncCommand::from_arg_matches(matches)?;
-        if let SyncCommand::Pick { number, side } = &command {
-            return watch::pick(*number, side);
+        if let SyncCommand::Pick {
+            place,
+            number,
+            side,
+        } = &command
+        {
+            return watch::pick(*number, side, place.as_deref());
         }
         if let SyncCommand::Sourcemap {
+            place,
             output,
             non_scripts,
         } = &command
         {
-            return commands::sourcemap(cx, output.as_deref(), *non_scripts);
+            return commands::sourcemap(cx, place.as_deref(), output.as_deref(), *non_scripts);
         }
         let s = Settings::from(cx.settings()?)?;
         block_on(async {
             match command {
-                SyncCommand::Pull { force } => commands::pull(cx, &s, force).await,
-                SyncCommand::Status => commands::status(cx, &s).await,
-                SyncCommand::Diff => commands::diff(cx, &s).await,
-                SyncCommand::Check { tree } => commands::check(cx, &s, tree.as_deref()).await,
-                SyncCommand::Watch => watch::watch(cx, &s).await,
-                SyncCommand::Push { from } => commands::push(cx, &s, from.as_deref()).await,
+                SyncCommand::Pull { place, force } => {
+                    commands::pull(cx, &s, place.as_deref(), force).await
+                }
+                SyncCommand::Status { place } => commands::status(cx, &s, place.as_deref()).await,
+                SyncCommand::Diff { place } => commands::diff(cx, &s, place.as_deref()).await,
+                SyncCommand::Check { place, tree } => {
+                    commands::check(cx, &s, place.as_deref(), tree.as_deref()).await
+                }
+                SyncCommand::Watch { place } => watch::watch(cx, &s, place.as_deref()).await,
+                SyncCommand::Push { place, from } => {
+                    commands::push(cx, &s, place.as_deref(), from.as_deref()).await
+                }
                 SyncCommand::Pick { .. } | SyncCommand::Sourcemap { .. } => {
                     unreachable!("handled above")
                 }
@@ -121,8 +160,13 @@ impl Tool for SyncTool {
             .trees
             .iter()
             .map(|t| {
+                let places = match &t.places {
+                    Some(names) => format!(" [{}]", names.join(", ")),
+                    None if game.multi_place => " [all]".to_string(),
+                    None => String::new(),
+                };
                 format!(
-                    "{} -> {}{}",
+                    "{} -> {}{}{places}",
                     t.studio.join("."),
                     t.disk.display(),
                     t.kind.note()
@@ -136,6 +180,26 @@ impl Tool for SyncTool {
     }
 }
 
+fn place_param(description: &'static str) -> Param {
+    Param {
+        name: "place",
+        description,
+        kind: Kind::Text,
+        required: false,
+    }
+}
+
+fn with_place(
+    mut cmd: Vec<String>,
+    args: &serde_json::Map<String, serde_json::Value>,
+) -> Vec<String> {
+    if let Some(p) = arg_text(args, "place") {
+        cmd.push("--place".into());
+        cmd.push(p);
+    }
+    cmd
+}
+
 fn mcp_tools() -> Vec<McpTool> {
     vec![
         McpTool {
@@ -143,8 +207,15 @@ fn mcp_tools() -> Vec<McpTool> {
             description: "Whether forge serve runs, which Studios are linked and to which game repo, and for this \
                           repo: whether its Studio is linked, scripts with an uncommitted draft, and clashes a running \
                           watch holds.",
-            params: vec![],
-            commands: |_| vec![line(&["status"]), line(&["sync", "status"])],
+            params: vec![place_param(
+                "Which place in forge.toml (for multi-place repos; leave out for all).",
+            )],
+            commands: |args| {
+                vec![
+                    line(&["status"]),
+                    with_place(line(&["sync", "status"]), args),
+                ]
+            },
         },
         McpTool {
             name: "pull",
@@ -152,15 +223,20 @@ fn mcp_tools() -> Vec<McpTool> {
                           files are written; it stops, writing nothing, on a folder forge didn't make or on \
                           uncommitted changes it would overwrite. Lists properties it can't sync and scripts with \
                           drafts.",
-            params: vec![Param {
-                name: "force",
-                description: "Pull into a folder forge didn't make, leave files forge doesn't write, and write over \
-                              uncommitted changes. Leave off unless the person asked for it.",
-                kind: Kind::Flag,
-                required: false,
-            }],
+            params: vec![
+                place_param(
+                    "Which place in forge.toml (required when the repo has several places).",
+                ),
+                Param {
+                    name: "force",
+                    description: "Pull into a folder forge didn't make, leave files forge doesn't write, and write over \
+                                  uncommitted changes. Leave off unless the person asked for it.",
+                    kind: Kind::Flag,
+                    required: false,
+                },
+            ],
             commands: |args| {
-                let mut l = line(&["sync", "pull"]);
+                let mut l = with_place(line(&["sync", "pull"]), args);
                 if arg_flag(args, "force") {
                     l.push("--force".into());
                 }
@@ -171,8 +247,10 @@ fn mcp_tools() -> Vec<McpTool> {
             name: "diff",
             description: "What differs between Studio and the game's files, one line per change, going from disk to \
                           Studio. Changes nothing.",
-            params: vec![],
-            commands: |_| vec![line(&["sync", "diff"])],
+            params: vec![place_param(
+                "Which place in forge.toml (required when the repo has several places).",
+            )],
+            commands: |args| vec![with_place(line(&["sync", "diff"]), args)],
         },
         McpTool {
             name: "push",
@@ -181,22 +259,29 @@ fn mcp_tools() -> Vec<McpTool> {
                           pushes setting not to ask; this tool can't apply on its own and can't change that setting. \
                           What a push replaces is backed up under .forge/backup first. Waits for the click (up to \
                           sync.confirm_timeout_ms).",
-            params: vec![],
-            commands: |_| vec![line(&["sync", "push"])],
+            params: vec![place_param(
+                "Which place in forge.toml (required when the repo has several places).",
+            )],
+            commands: |args| vec![with_place(line(&["sync", "push"]), args)],
         },
         McpTool {
             name: "check",
             description: "Round-trip check: build a copy of each tree in Studio from its files, read it back and \
                           compare value by value. Lists each difference; the copy is gone afterwards and nothing else \
                           changes.",
-            params: vec![Param {
-                name: "tree",
-                description: "Only this tree: its Studio path (StarterGui.Hud) or its folder. Leave out for all.",
-                kind: Kind::Text,
-                required: false,
-            }],
+            params: vec![
+                place_param(
+                    "Which place in forge.toml (required when the repo has several places).",
+                ),
+                Param {
+                    name: "tree",
+                    description: "Only this tree: its Studio path (StarterGui.Hud) or its folder. Leave out for all.",
+                    kind: Kind::Text,
+                    required: false,
+                },
+            ],
             commands: |args| {
-                let mut l = line(&["sync", "check"]);
+                let mut l = with_place(line(&["sync", "check"]), args);
                 l.extend(arg_text(args, "tree"));
                 vec![l]
             },
@@ -205,14 +290,19 @@ fn mcp_tools() -> Vec<McpTool> {
             name: "clashes",
             description: "Clashes a running forge sync watch holds (both sides changed the same value), numbered, \
                           with both values. Same as the status tool's last lines.",
-            params: vec![],
-            commands: |_| vec![line(&["sync", "status"])],
+            params: vec![place_param(
+                "Which place in forge.toml (for multi-place repos; leave out for all).",
+            )],
+            commands: |args| vec![with_place(line(&["sync", "status"]), args)],
         },
         McpTool {
             name: "pick",
             description: "Settle a clash a running watch holds: keep Studio's value (side studio) or the files' (side \
                           disk). Only when the person said which side should win.",
             params: vec![
+                place_param(
+                    "Which place in forge.toml (required when the repo has several places).",
+                ),
                 Param {
                     name: "number",
                     description: "The clash's number, as the clashes tool lists them.",
@@ -227,7 +317,7 @@ fn mcp_tools() -> Vec<McpTool> {
                 },
             ],
             commands: |args| {
-                let mut l = line(&["sync", "pick"]);
+                let mut l = with_place(line(&["sync", "pick"]), args);
                 l.extend(arg_text(args, "number"));
                 l.extend(arg_text(args, "side"));
                 vec![l]
