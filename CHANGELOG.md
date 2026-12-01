@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.3.0 - 2026-12-01
+
 ### sync
 
 - Point `forge sync sourcemap` at `<name>/init.luau` (and `.server`/`.client`) when a script sits in its own folder with no children (#91)
