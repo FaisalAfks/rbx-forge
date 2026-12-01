@@ -6,6 +6,7 @@ luau-lsp follows `require(ReplicatedStorage.Shared.Util)` and `script.Parent.x` 
 
 ```bash
 forge sync sourcemap                         # sourcemap.json in the game's folder
+forge sync sourcemap --place hub             # one place from a [places] repo (works even when another place is 0)
 forge sync sourcemap --output other.json     # somewhere else
 luau-lsp analyze --sourcemap=sourcemap.json --platform=roblox --definitions=globalTypes.d.luau src
 ```

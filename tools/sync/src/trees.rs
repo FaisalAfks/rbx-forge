@@ -1,10 +1,11 @@
-//! sync's part of a game's `forge.toml`: the `[[sync]]` trees, each a part of the place and the folder it's synced to.
-//! Core reads the rest of the file (`forge_core::game`).
+//! sync's part of a game's `forge.toml`: the `[[sync]]` trees, each a part of a place (or every place) and the
+//! folder it's synced to. Core reads the rest of the file (`forge_core::game`).
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, PathBuf};
 
 use anyhow::{Context, Result, bail};
-use forge_core::game::Game as CoreGame;
+use forge_core::game::{self, Game as CoreGame};
 use serde::Deserialize;
 
 use crate::ignore::Ignore;
@@ -12,16 +13,33 @@ use crate::ignore::Ignore;
 /// The `forge.toml` key sync owns.
 pub const KEY: &str = "sync";
 
-/// A game as sync sees it: its folder, its place and its trees.
+/// A game as sync sees it: its folder, its places and its trees.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Game {
     /// The folder that holds `forge.toml`; every disk path is relative to it.
     pub root: PathBuf,
-    pub place: u64,
+    pub places: BTreeMap<String, u64>,
+    pub multi_place: bool,
     pub trees: Vec<Tree>,
 }
 
-/// One part of the place and the folder it's synced to.
+impl Game {
+    /// Resolves `--place` (or the sole place when there is only one) to `(name, id)`.
+    pub fn resolve_place<'a>(&'a self, place: Option<&str>) -> Result<(&'a str, u64)> {
+        game::resolve_place(&self.places, place)
+    }
+
+    /// The trees that sync to `place` (both shared trees and trees naming `place`).
+    pub fn trees_for(&self, place: &str) -> Vec<Tree> {
+        self.trees
+            .iter()
+            .filter(|t| t.applies_to(place))
+            .cloned()
+            .collect()
+    }
+}
+
+/// One part of a place and the folder it's synced to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Tree {
     /// The instance's path in Studio, one name per step, starting with a service (`["StarterGui", "Hud"]`).
@@ -31,6 +49,18 @@ pub struct Tree {
     pub kind: Kind,
     /// Files in the folder the tree leaves alone (`ignore = ["*.md"]`).
     pub ignore: Ignore,
+    /// Places this tree belongs to (`None` means every place in `forge.toml`).
+    pub places: Option<Vec<String>>,
+}
+
+impl Tree {
+    /// Whether this tree syncs to `place`.
+    pub fn applies_to(&self, place: &str) -> bool {
+        match &self.places {
+            None => true,
+            Some(places) => places.iter().any(|p| p == place),
+        }
+    }
 }
 
 /// Who owns a tree's files.
@@ -68,6 +98,7 @@ struct FileTree {
     disk: String,
     kind: Option<FileKind>,
     ignore: Option<Vec<String>>,
+    places: Option<Vec<String>>,
 }
 
 /// Reads and checks a game's `[[sync]]` trees.
@@ -88,15 +119,48 @@ pub fn read(game: &CoreGame) -> Result<Game> {
                 ),
                 (Kind::Synced, Some(p)) => Ignore::new(p).with_context(|| format!("{:?}", t.disk))?,
             };
-            check_tree(t.studio.names(), &t.disk, kind, ignore)
+            let places = check_places(t.places, &t.disk, &game.places)?;
+            check_tree(t.studio.names(), &t.disk, kind, ignore, places)
         })
         .collect::<Result<Vec<_>>>()?;
-    check_no_overlap(&trees)?;
+    for place in game.places.keys() {
+        let place_trees: Vec<&Tree> = trees.iter().filter(|t| t.applies_to(place)).collect();
+        check_no_overlap(&place_trees, game.multi_place.then_some(place.as_str()))?;
+    }
     Ok(Game {
         root: game.root.clone(),
-        place: game.place,
+        places: game.places.clone(),
+        multi_place: game.multi_place,
         trees,
     })
+}
+
+fn check_places(
+    places: Option<Vec<String>>,
+    disk: &str,
+    known: &BTreeMap<String, u64>,
+) -> Result<Option<Vec<String>>> {
+    let Some(list) = places else {
+        return Ok(None);
+    };
+    if list.is_empty() {
+        bail!("{disk:?}: `places` can't be empty (leave `places` out to sync to every place)");
+    }
+    let available = known
+        .keys()
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .join(", ");
+    let mut seen = BTreeSet::new();
+    for name in &list {
+        if !known.contains_key(name) {
+            bail!("{disk:?}: unknown place `{name}` in `places` (available: {available})");
+        }
+        if !seen.insert(name.as_str()) {
+            bail!("{disk:?}: duplicate place `{name}` in `places`");
+        }
+    }
+    Ok(Some(list))
 }
 
 /// A Studio path is written `"StarterGui.Hud"`, or as a list of names when a name has a dot in it.
@@ -116,7 +180,13 @@ impl StudioPath {
     }
 }
 
-fn check_tree(studio: Vec<String>, disk: &str, kind: Kind, ignore: Ignore) -> Result<Tree> {
+fn check_tree(
+    studio: Vec<String>,
+    disk: &str,
+    kind: Kind,
+    ignore: Ignore,
+    places: Option<Vec<String>>,
+) -> Result<Tree> {
     if studio.is_empty() || studio.iter().any(String::is_empty) {
         bail!("studio path {:?} has an empty name", studio.join("."));
     }
@@ -139,22 +209,25 @@ fn check_tree(studio: Vec<String>, disk: &str, kind: Kind, ignore: Ignore) -> Re
         disk: disk_path,
         kind,
         ignore,
+        places,
     })
 }
 
-/// Two trees can't share a part of the place or a folder, or the same file would be written from two places.
-fn check_no_overlap(trees: &[Tree]) -> Result<()> {
+/// Two trees in the same place can't share a part of the place or a folder, or the same file would be written from
+/// two places.
+fn check_no_overlap(trees: &[&Tree], place: Option<&str>) -> Result<()> {
+    let suffix = place.map_or_else(String::new, |p| format!(" in place `{p}`"));
     for (i, a) in trees.iter().enumerate() {
         for b in &trees[i + 1..] {
             if a.studio.starts_with(&b.studio) || b.studio.starts_with(&a.studio) {
                 bail!(
-                    "studio paths {:?} and {:?} overlap",
+                    "studio paths {:?} and {:?} overlap{suffix}",
                     a.studio.join("."),
                     b.studio.join(".")
                 );
             }
             if a.disk.starts_with(&b.disk) || b.disk.starts_with(&a.disk) {
-                bail!("disk paths {:?} and {:?} overlap", a.disk, b.disk);
+                bail!("disk paths {:?} and {:?} overlap{suffix}", a.disk, b.disk);
             }
         }
     }
@@ -188,7 +261,7 @@ mod tests {
             "#,
         )
         .unwrap();
-        assert_eq!(g.place, 1234);
+        assert_eq!(g.places.get(game::DEFAULT_PLACE), Some(&1234));
         assert_eq!(g.trees[0].studio, ["StarterGui", "Hud"]);
         assert_eq!(g.trees[0].disk, PathBuf::from("game/ui/hud"));
         assert_eq!(g.trees[1].studio, ["ReplicatedStorage", "Shared.v2"]);
@@ -302,5 +375,104 @@ ignore = [\"*.md\"]"
             disk = "game/ui/arena"
         "#;
         assert!(error(same_disk).contains("overlap"));
+    }
+
+    #[test]
+    fn multi_place_allows_same_studio_path_across_different_places() {
+        let g = game(
+            r#"
+            [places]
+            hub = 100
+            mission = 0
+
+            [[sync]]
+            studio = "ReplicatedStorage.Shared"
+            disk = "src/shared"
+
+            [[sync]]
+            studio = "ServerScriptService.Boot"
+            disk = "src/places/hub/server"
+            places = ["hub"]
+
+            [[sync]]
+            studio = "ServerScriptService.Boot"
+            disk = "src/places/mission/server"
+            places = ["mission"]
+            "#,
+        )
+        .unwrap();
+        assert_eq!(g.trees_for("hub").len(), 2);
+        assert_eq!(
+            g.trees_for("hub")[1].disk,
+            PathBuf::from("src/places/hub/server")
+        );
+        assert_eq!(g.trees_for("mission").len(), 2);
+        assert_eq!(
+            g.trees_for("mission")[1].disk,
+            PathBuf::from("src/places/mission/server")
+        );
+    }
+
+    #[test]
+    fn multi_place_rejects_bad_places_and_per_place_overlap() {
+        let empty = r#"
+            [places]
+            hub = 1
+            [[sync]]
+            studio = "A.B"
+            disk = "a"
+            places = []
+        "#;
+        assert!(error(empty).contains("can't be empty"));
+
+        let unknown = r#"
+            [places]
+            hub = 1
+            [[sync]]
+            studio = "A.B"
+            disk = "a"
+            places = ["arena"]
+        "#;
+        assert!(error(unknown).contains("unknown place `arena`"));
+
+        let duplicate = r#"
+            [places]
+            hub = 1
+            [[sync]]
+            studio = "A.B"
+            disk = "a"
+            places = ["hub", "hub"]
+        "#;
+        assert!(error(duplicate).contains("duplicate place `hub`"));
+
+        let shared_overlap = r#"
+            [places]
+            hub = 1
+            mission = 2
+            [[sync]]
+            studio = "ServerScriptService.Boot"
+            disk = "src/shared_boot"
+            [[sync]]
+            studio = "ServerScriptService.Boot.Init"
+            disk = "src/mission_boot"
+            places = ["mission"]
+        "#;
+        let err = error(shared_overlap);
+        assert!(err.contains("overlap") && err.contains("mission"), "{err}");
+
+        let disk_overlap = r#"
+            [places]
+            hub = 1
+            mission = 2
+            [[sync]]
+            studio = "StarterGui.Hud"
+            disk = "src/ui"
+            [[sync]]
+            studio = "Workspace.Arena"
+            disk = "src/ui/arena"
+            places = ["hub"]
+        "#;
+        let err = error(disk_overlap);
+        assert!(err.contains("overlap") && err.contains("hub"), "{err}");
     }
 }

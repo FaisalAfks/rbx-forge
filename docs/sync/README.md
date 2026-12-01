@@ -47,7 +47,13 @@ disk = "game/shared"
 ```
 
 The place id is in Studio (File > Game Settings > Basic Info, or `game.PlaceId`). Each `studio` path starts with a
-service; each `disk` folder is inside the repo, and no two overlap.
+service; each `disk` folder is inside the repo, and no two in the same place overlap.
+
+A game with several places uses `[places]` instead of `place` and optionally `places = ["hub"]` on a `[[sync]]`
+entry ([forge-toml.md](../forge-toml.md)); trees without `places` sync to every place. Pass `--place <name>` to
+`pull`, `diff`, `push`, `check`, `watch`, `pick`, `sourcemap` and `status` (`sync status` without `--place` checks
+all places). Each place keeps its own backups (`.forge/backup/<place>-<time>/`) and watch clashes
+(`.forge/clashes-<place>.json`).
 
 ## 3. Pull
 

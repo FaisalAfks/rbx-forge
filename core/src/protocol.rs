@@ -1,6 +1,8 @@
 //! The messages on forge's link (docs/link.md): JSON text frames between `forge serve`, its Studio plugin and forge's
 //! own commands, each tagged by `op`. Every connection starts with a `hello` and gets a `welcome` or an `error`.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
 
@@ -109,7 +111,32 @@ pub struct CliHello {
 pub struct Repo {
     /// The folder that holds the repo's `forge.toml`.
     pub root: String,
+    /// Single-place id (0 when multi-place).
     pub place: u64,
+    /// Named places (`name -> id`).
+    #[serde(default)]
+    pub places: BTreeMap<String, u64>,
+}
+
+impl Repo {
+    /// Returns the name of `place` in this repo, if it owns that non-zero place id.
+    pub fn place_name(&self, place: u64) -> Option<&str> {
+        if place == 0 {
+            return None;
+        }
+        if let Some((name, _)) = self.places.iter().find(|(_, id)| **id == place) {
+            return Some(name.as_str());
+        }
+        (self.places.is_empty() && self.place == place).then_some(crate::game::DEFAULT_PLACE)
+    }
+
+    /// True when the repo is a single-place `place = <id>` config rather than `[places]`.
+    pub fn is_single_default(&self) -> bool {
+        self.places.is_empty()
+            || (self.places.len() == 1
+                && self.places.contains_key(crate::game::DEFAULT_PLACE)
+                && self.place != 0)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -175,6 +202,7 @@ mod tests {
                 repo: Some(Repo {
                     root: "C:\\games\\x".into(),
                     place: 7,
+                    places: BTreeMap::from([("main".into(), 7)]),
                 }),
             })),
             Message::Welcome {

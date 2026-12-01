@@ -69,16 +69,24 @@ impl Entry {
     }
 }
 
-/// The game's map: a DataModel named after the game's folder, with every tree under its Studio path.
+/// The game's map for a single-place repo (or sole place): a DataModel named after the game's folder, with every
+/// tree under its Studio path.
 pub fn build(game: &Game, non_scripts: bool) -> Result<Entry> {
+    build_place(game, None, non_scripts)
+}
+
+/// The game's map for `place` (resolved via `game.resolve_place`): a DataModel named after the game's folder, with
+/// every tree belonging to that place under its Studio path.
+pub fn build_place(game: &Game, place: Option<&str>, non_scripts: bool) -> Result<Entry> {
+    let (place_name, _) = game.resolve_place(place)?;
     let name = game
         .root
         .file_name()
         .map_or("game".into(), |n| n.to_string_lossy().into_owned());
     let mut root = Entry::new(&name, "DataModel");
     root.files.push(forge_core::game::FILE_NAME.to_string());
-    for tree in &game.trees {
-        let top = tree_entry(&game.root, tree)
+    for tree in game.trees_for(place_name) {
+        let top = tree_entry(&game.root, &tree)
             .with_context(|| format!("can't map {}", tree.studio.join(".")))?;
         let (last, path) = tree.studio.split_last().expect("checked in trees::read");
         let mut at = &mut root;

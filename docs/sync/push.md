@@ -6,6 +6,7 @@ but only a click where the place is open applies it.
 
 ```bash
 forge sync push                                      # the game's own files
+forge sync push --place hub                          # one place from a [places] repo
 forge sync push --from .forge/backup/20261112-075106  # a backup: puts back what an earlier push replaced
 ```
 

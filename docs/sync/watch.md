@@ -9,6 +9,9 @@ forge sync status            # while it runs: clashes it holds, numbered
 forge sync pick 1 studio     # settle clash 1: keep Studio's value (or `disk` for the files')
 ```
 
+In a `[places]` repo, pass `--place <name>` to `watch` and `pick`; each place keeps its own `.forge/clashes-<place>.json`
+and `.forge/picks-<place>.json`, so several places can be watched at once.
+
 It starts only when Studio and the files agree (`forge sync diff` says so): run `pull` or `push` first. That agreed
 state is what every later change is merged against.
 

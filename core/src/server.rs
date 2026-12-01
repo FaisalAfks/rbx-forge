@@ -292,7 +292,10 @@ async fn serve_cli(
     config: Config,
 ) {
     if let Some(repo) = hello.repo {
-        state.lock().expect("state lock").repos.insert(repo);
+        let mut s = state.lock().expect("state lock");
+        // Replace any previous snapshot of the same repo so edited `forge.toml` places take effect.
+        s.repos.retain(|r| r.root != repo.root);
+        s.repos.insert(repo);
     }
     while let Some(message) = next_message(&mut socket).await {
         let reply = match message {
