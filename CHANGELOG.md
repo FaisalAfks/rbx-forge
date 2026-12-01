@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### sync
+
+- Ask Studio for reflection data for classes found on disk too, so reading or pushing instances not currently in Studio (such as `WeldConstraint` or `Weld`) succeeds (#92)
+
 ## 0.2.0 - 2026-11-12
 
 ### forge

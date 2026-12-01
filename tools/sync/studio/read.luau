@@ -122,27 +122,40 @@ function read.drafts(trees: { { string } }): Json
 	return { drafts = out }
 end
 
-function read.classes(trees: { { string } }): Json
+local function addClass(classes: { [string]: any }, class: string)
+	if classes[class] ~= nil then
+		return
+	end
+	local ok, props = pcall(ReflectionService.GetPropertiesOfClass, ReflectionService, class)
+	if not ok or props == nil then
+		return
+	end
+	local list = {}
+	for _, p in props do
+		local permits = p.Permits or {}
+		table.insert(list, {
+			name = p.Name,
+			owner = p.Owner,
+			engine = p.Type.EngineType,
+			serialized = p.Serialized == true,
+			read = permits.Read ~= nil,
+			write = permits.Write ~= nil,
+			deprecated = p.Display ~= nil and p.Display.DeprecationMessage ~= nil,
+		})
+	end
+	classes[class] = list
+end
+
+function read.classes(trees: { { string } }, extraClasses: { string }?): Json
 	local classes = {}
 	for _, path in trees do
 		for _, inst in saved(resolve(path)) do
-			local class = inst.ClassName
-			if classes[class] == nil then
-				local list = {}
-				for _, p in ReflectionService:GetPropertiesOfClass(class) or {} do
-					local permits = p.Permits or {}
-					table.insert(list, {
-						name = p.Name,
-						owner = p.Owner,
-						engine = p.Type.EngineType,
-						serialized = p.Serialized == true,
-						read = permits.Read ~= nil,
-						write = permits.Write ~= nil,
-						deprecated = p.Display ~= nil and p.Display.DeprecationMessage ~= nil,
-					})
-				end
-				classes[class] = list
-			end
+			addClass(classes, inst.ClassName)
+		end
+	end
+	if extraClasses then
+		for _, class in extraClasses do
+			addClass(classes, class)
 		end
 	end
 	return { classes = classes }
