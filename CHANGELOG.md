@@ -4,6 +4,7 @@
 
 ### sync
 
+- Point `forge sync sourcemap` at `<name>/init.luau` (and `.server`/`.client`) when a script sits in its own folder with no children (#91)
 - Ask Studio for reflection data for classes found on disk too, so reading or pushing instances not currently in Studio (such as `WeldConstraint` or `Weld`) succeeds (#92)
 
 ## 0.2.0 - 2026-11-12

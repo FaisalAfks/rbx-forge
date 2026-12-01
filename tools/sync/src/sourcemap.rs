@@ -113,7 +113,7 @@ fn tree_entry(root: &Path, tree: &Tree) -> Result<Entry> {
             let files = layout::read_dir(&folder, &tree.ignore)?;
             let node =
                 layout::outline(&files).with_context(|| format!("reading {}", folder.display()))?;
-            let mut top = from_layout(&node, None, "", &disk);
+            let mut top = from_layout(&node, None, "", &disk, &files);
             top.name = name.clone();
             Ok(top)
         }
@@ -126,11 +126,20 @@ fn tree_entry(root: &Path, tree: &Tree) -> Result<Entry> {
 }
 
 /// A layout C node. `dir` is the folder it would have; `parent` its parent's folder, or none for the tree's top,
-/// whose text is always its folder's init file.
-fn from_layout(node: &Node, parent: Option<&str>, dir: &str, disk: &str) -> Entry {
+/// whose text is always its folder's init file. A node with no children can still live in its own folder with an
+/// `init` file rather than a sibling file beside `parent`.
+fn from_layout(
+    node: &Node,
+    parent: Option<&str>,
+    dir: &str,
+    disk: &str,
+    files: &layout::Files,
+) -> Entry {
     let mut e = Entry::new(&node.name, &node.class);
     let key = node.key.as_deref().unwrap_or("");
+    let init = layout::init_path(node, dir).filter(|p| files.contains_key(p));
     let path = match parent {
+        _ if init.is_some() => init,
         Some(parent) if node.children.is_empty() => layout::script_path(node, parent, key),
         _ => layout::init_path(node, dir),
     };
@@ -140,7 +149,7 @@ fn from_layout(node: &Node, parent: Option<&str>, dir: &str, disk: &str) -> Entr
     for child in &node.children {
         let child_dir = join(dir, child.key.as_deref().unwrap_or(""));
         e.children
-            .push(from_layout(child, Some(dir), &child_dir, disk));
+            .push(from_layout(child, Some(dir), &child_dir, disk, files));
     }
     e
 }
