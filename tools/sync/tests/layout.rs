@@ -921,3 +921,155 @@ fn files_from_forge_0_1_say_to_pull_again() {
     file(&mut f, "Runner.luau", "return 1");
     assert!(err(&f).contains("forge sync pull"), "{}", err(&f));
 }
+
+#[test]
+fn weld_constraint_and_weld_round_trip_and_classes_read_from_disk() {
+    use forge_sync::select::{self, Property};
+    use std::collections::{BTreeMap, BTreeSet};
+
+    let prop =
+        |name: &str, owner: &str, engine: &str, serialized: bool, read: bool, write: bool| {
+            Property {
+                name: name.into(),
+                owner: owner.into(),
+                engine: engine.into(),
+                serialized,
+                read,
+                write,
+                deprecated: false,
+            }
+        };
+    let reflection: BTreeMap<String, Vec<Property>> = [
+        ("Model".to_string(), vec![]),
+        ("Part".to_string(), vec![]),
+        (
+            "WeldConstraint".to_string(),
+            vec![
+                prop("Enabled", "WeldConstraint", "bool", true, true, true),
+                prop("Part0", "WeldConstraint", "RefType", false, true, true),
+                prop("Part1", "WeldConstraint", "RefType", false, true, true),
+                prop(
+                    "Part0Internal",
+                    "WeldConstraint",
+                    "RefType",
+                    true,
+                    false,
+                    false,
+                ),
+                prop(
+                    "Part1Internal",
+                    "WeldConstraint",
+                    "RefType",
+                    true,
+                    false,
+                    false,
+                ),
+                prop(
+                    "CFrame0",
+                    "WeldConstraint",
+                    "CoordinateFrame",
+                    true,
+                    false,
+                    false,
+                ),
+                prop("State", "WeldConstraint", "int", true, false, false),
+            ],
+        ),
+        (
+            "Weld".to_string(),
+            vec![
+                prop("C0", "JointInstance", "CoordinateFrame", true, true, true),
+                prop("C1", "JointInstance", "CoordinateFrame", true, true, true),
+                prop("Enabled", "JointInstance", "bool", true, true, true),
+                prop("Part0", "JointInstance", "RefType", true, true, true),
+                prop("Part1", "JointInstance", "RefType", true, true, true),
+            ],
+        ),
+    ]
+    .into();
+    let selection = select::select(&reflection).unwrap();
+    assert!(selection.unsynced.is_empty(), "{:?}", selection.unsynced);
+    let s = &selection.schema;
+
+    let tree = Node {
+        id: 1,
+        class: "Model".into(),
+        name: "Kairo".into(),
+        children: vec![
+            Node {
+                id: 2,
+                class: "Part".into(),
+                name: "Head".into(),
+                ..Default::default()
+            },
+            Node {
+                id: 3,
+                class: "Part".into(),
+                name: "HairBase".into(),
+                children: vec![
+                    Node {
+                        id: 4,
+                        class: "WeldConstraint".into(),
+                        name: "WeldConstraint".into(),
+                        properties: [
+                            ("Enabled".into(), Value::Bool(true)),
+                            ("Part0".into(), Value::Ref(RefTarget::Node(2))),
+                            ("Part1".into(), Value::Ref(RefTarget::Node(3))),
+                        ]
+                        .into(),
+                        ..Default::default()
+                    },
+                    Node {
+                        id: 5,
+                        class: "Weld".into(),
+                        name: "Weld".into(),
+                        properties: [
+                            (
+                                "C0".into(),
+                                Value::CFrame([
+                                    0.0, 1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0,
+                                ]),
+                            ),
+                            ("Enabled".into(), Value::Bool(false)),
+                            ("Part0".into(), Value::Ref(RefTarget::Node(2))),
+                            ("Part1".into(), Value::Ref(RefTarget::Node(3))),
+                        ]
+                        .into(),
+                        ..Default::default()
+                    },
+                ],
+                ..Default::default()
+            },
+        ],
+        ..Default::default()
+    };
+
+    let files = layout::write(&tree, s).unwrap();
+    let extracted = layout::classes(&files).unwrap();
+    assert_eq!(
+        extracted,
+        BTreeSet::from([
+            "Model".to_string(),
+            "Part".to_string(),
+            "Weld".to_string(),
+            "WeldConstraint".to_string(),
+        ])
+    );
+
+    let back = layout::read(&files, s).unwrap();
+    assert_eq!(layout::write(&back, s).unwrap(), files);
+
+    // An unknown class name on disk is collected for Studio to validate, and rejected if missing from the schema.
+    let mut invalid = files.clone();
+    file(
+        &mut invalid,
+        "HairBase/_.toml",
+        "class = \"Part\"\n\n[Ghost]\nclass = \"NotAClass\"\n",
+    );
+    assert!(layout::classes(&invalid).unwrap().contains("NotAClass"));
+    let err = format!("{:#}", layout::read(&invalid, s).unwrap_err());
+    assert!(
+        err.contains("class \"NotAClass\" isn't in the schema"),
+        "{err}"
+    );
+}

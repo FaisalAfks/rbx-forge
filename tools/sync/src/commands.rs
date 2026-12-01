@@ -17,7 +17,7 @@
 //! - `check` builds a copy of each tree in Studio from its files, reads the copy, and compares it with the original
 //!   value by value (decision 0011); the copy is gone afterwards.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::time::Instant;
 
@@ -120,9 +120,30 @@ impl Session {
         reply
     }
 
+    /// Class names used by synced trees already on disk, so Studio returns reflection data for classes not currently
+    /// in the place. Read errors stay with the command's own disk read so `pull` can still overwrite stale layouts.
+    fn disk_classes(&self) -> Vec<String> {
+        let mut classes = BTreeSet::new();
+        for tree in &self.game.trees {
+            let folder = self.game.root.join(&tree.disk);
+            if tree.kind == Kind::Packages || missing(tree.kind, &folder).is_some() {
+                continue;
+            }
+            if let Ok(files) = layout::read_dir(&folder, &tree.ignore)
+                && let Ok(found) = layout::classes(&files)
+            {
+                classes.extend(found);
+            }
+        }
+        classes.into_iter().collect()
+    }
+
     /// Reads every tree from Studio.
     pub async fn read(&mut self, settings: &Settings) -> Result<StudioTrees> {
-        let reply = self.ask("classes", json!({})).await?;
+        let extra_classes = self.disk_classes();
+        let reply = self
+            .ask("classes", json!({ "extraClasses": extra_classes }))
+            .await?;
         let reflection: BTreeMap<String, Vec<select::Property>> =
             serde_json::from_value(reply["classes"].clone())
                 .context("the plugin's class list can't be read")?;

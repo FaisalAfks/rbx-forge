@@ -9,7 +9,7 @@
 //! model is `<name>.rbxm` in the parent's folder (the root's is `_.rbxm` in its own). Every file is written whole, in
 //! one fixed form (decision 0015), so the same tree is always the same bytes. `docs/sync/format.md` is the reference.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 
 use anyhow::{Context, Result, anyhow, bail};
@@ -325,6 +325,12 @@ pub fn read(files: &Files, schema: &Schema) -> Result<Node> {
 pub fn outline(files: &Files) -> Result<Node> {
     let mut ids = 0u32;
     read_folder(files, "", None, None, &mut ids)
+}
+
+/// Every class named in `files`, without needing a schema.
+pub fn classes(files: &Files) -> Result<BTreeSet<String>> {
+    let tree = outline(files)?;
+    Ok(tree.walk().into_iter().map(|n| n.class.clone()).collect())
 }
 
 /// The file a leaf script's text is in, relative to the tree's folder: `<key><suffix>.luau` in its parent's `dir`.
