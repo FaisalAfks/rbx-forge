@@ -94,7 +94,8 @@ pub async fn watch(cx: &Cx, settings: &Settings, place: Option<&str>) -> Result<
         if let Some(why) = crate::commands::missing(t.kind, &folder) {
             bail!("{} has no files to watch: {why}", from.name);
         }
-        let changes = crate::commands::changes(t.kind, &from.node, &folder, &t.ignore, &schema)?;
+        let node = from.require_node()?;
+        let changes = crate::commands::changes(t.kind, node, &folder, &t.ignore, &schema)?;
         if !changes.is_empty() {
             bail!(
                 "{} differs between Studio and its files ({} differences, `forge sync diff` lists them): run \
@@ -103,10 +104,7 @@ pub async fn watch(cx: &Cx, settings: &Settings, place: Option<&str>) -> Result<
                 changes.len()
             );
         }
-        let flat = merge::flatten(&layout::read(
-            &layout::write(&from.node, &schema)?,
-            &schema,
-        )?)?;
+        let flat = merge::flatten(&layout::read(&layout::write(node, &schema)?, &schema)?)?;
         trees.push(Tree {
             name: from.name.clone(),
             folder,
@@ -214,13 +212,13 @@ async fn reconcile(
     let studio = session.read_only(settings, i).await?;
     let schema = &studio.selection.schema;
     let from = &studio.trees[0];
+    let node = from.require_node()?;
     let t = &mut trees[i];
     if t.kind == Kind::Packages {
-        let target =
-            crate::commands::disk_tree(t.kind, &from.node.name, &t.folder, &t.ignore, schema)?;
+        let target = crate::commands::disk_tree(t.kind, &node.name, &t.folder, &t.ignore, schema)?;
         return send(session, settings, i, from, &target, schema, true).await;
     }
-    let in_studio = merge::flatten(&layout::read(&layout::write(&from.node, schema)?, schema)?)?;
+    let in_studio = merge::flatten(&layout::read(&layout::write(node, schema)?, schema)?)?;
     let on_disk = merge::flatten(
         &layout::read(&layout::read_dir(&t.folder, &t.ignore)?, schema)
             .with_context(|| format!("can't read {}", t.folder.display()))?,
@@ -279,12 +277,13 @@ async fn send(
     schema: &crate::schema::Schema,
     commit_text: bool,
 ) -> Result<()> {
-    let paths = layout::disk_paths(&from.node, schema);
-    let push = plan::plan(&from.node, paths, target)?;
+    let node = from.require_node()?;
+    let paths = layout::disk_paths(node, schema);
+    let push = plan::plan(node, paths, target)?;
     if push.is_empty() {
         return Ok(());
     }
-    let in_studio_read = layout::read(&layout::write(&from.node, schema)?, schema)?;
+    let in_studio_read = layout::read(&layout::write(node, schema)?, schema)?;
     let lines: Vec<String> = diff::diff(&in_studio_read, target)?
         .iter()
         .map(|c| format!("  {}", c.push_line()))

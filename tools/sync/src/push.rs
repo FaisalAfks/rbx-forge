@@ -145,6 +145,30 @@ pub fn plan(studio: &Node, studio_paths: HashMap<u32, String>, disk: &Node) -> R
     Ok(plan)
 }
 
+/// A push plan that creates a whole tree whose top instance isn't in Studio yet (`parent_path` starts with a
+/// service and lists any enclosing folders down to the tree's parent).
+pub fn plan_missing(parent_path: &[String], disk: &Node) -> Result<Plan> {
+    let d = Index::new(disk);
+    let empty = Node::default();
+    let s = Index::with_paths(&empty, HashMap::new());
+    let gone = BTreeSet::new();
+    let targets = Targets {
+        s: &s,
+        d: &d,
+        gone: &gone,
+        moves: &[],
+    };
+    let mut plan = Plan::default();
+    plan.ops
+        .push(json!({ "op": "add", "parentPath": parent_path, "tree": targets.tree(disk)? }));
+    let nodes = disk.walk();
+    plan.added = nodes.len();
+    for n in nodes.into_iter().filter(|n| n.source.is_some()) {
+        plan.scripts.push(d.paths[&n.id].clone());
+    }
+    Ok(plan)
+}
+
 /// A tree from the files in the form the plugin builds from, with every reference inside it pointing at the copy
 /// being built: what the round-trip check sends.
 pub fn tree_json(disk: &Node) -> Result<Json> {
@@ -476,5 +500,27 @@ mod tests {
         assert!(text.contains(r#""class":"ImageLabel""#), "{text}");
         assert!(text.contains(r#"{"id":102,"op":"remove"}"#), "{text}");
         assert_eq!((p.added, p.removed), (2, 2));
+    }
+
+    #[test]
+    fn missing_tree_builds_whole_under_parent_path() {
+        let mut d = disk();
+        d.properties
+            .insert("PrimaryPart".into(), Value::Ref(RefTarget::Node(4)));
+        let parent = vec!["StarterGui".to_string(), "Nested".to_string()];
+        let p = plan_missing(&parent, &d).unwrap();
+        assert_eq!(p.added, 5);
+        assert_eq!(p.changed, 0);
+        assert_eq!(p.removed, 0);
+        assert_eq!(p.moved, 0);
+        assert_eq!(p.scripts, ["Panel/Main"]);
+        assert_eq!(p.ops.len(), 1);
+        assert_eq!(p.ops[0]["op"], "add");
+        assert_eq!(p.ops[0]["parentPath"], json!(["StarterGui", "Nested"]));
+        assert_eq!(p.ops[0]["tree"]["name"], "Hud");
+        assert_eq!(
+            p.ops[0]["tree"]["properties"]["PrimaryPart"],
+            json!({ "type": "Ref", "value": { "new": 4 } })
+        );
     }
 }
