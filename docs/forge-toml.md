@@ -27,6 +27,11 @@ ignore = ["*.md"]             # files the tree leaves alone, like READMEs beside
 studio = "ReplicatedStorage.Packages"
 disk = "Packages"
 kind = "packages"             # what `wally install` made: disk owns it, forge only pushes (sync/packages.md)
+
+[[sync]]
+studio = "Lighting"           # a service alone: syncs only its own properties in services/lighting/_.toml
+disk = "services/lighting"
+kind = "service"
 ```
 
 ### Several places in one repo
@@ -57,13 +62,14 @@ Rules, checked whenever forge reads the file:
 - `place` is a number above 0. `[places]` maps each place name to a place id (`0` or above, with no duplicate non-zero
   ids). A file has `place` or `[places]`, never both, and `[places]` can't be empty.
 - Place names use letters, digits, `-` or `_`, starting with a letter or digit.
-- A Studio path names something inside a service, not the whole service.
+- A Studio path names something inside a service, unless `kind = "service"` is set, in which case it names the service
+  alone and syncs only that service's own saved properties, attributes and tags in `<disk>/_.toml` (no children).
 - A disk path is a folder inside the repo: no `..`, no drive or leading `/`.
 - `places` on a `[[sync]]` entry lists which places in `[places]` get that tree; leaving it out syncs the tree to every
   place. An empty `places = []` or an unknown place name is an error.
-- Within each place, no two entries overlap, in Studio or on disk, so no file is written from two places. Two different
-  places can each sync the same Studio path (like `ServerScriptService.Boot`) from different disk folders.
-- `kind`, when given, is `"packages"`.
+- Within each place, no two entries overlap, in Studio or on disk, so no file is written from two places. A `kind =
+  "service"` entry never overlaps child trees under that same service (for instance `"Lighting"` with `"Lighting.Atmosphere"`). Two different places can each sync the same Studio path (like `ServerScriptService.Boot`) from different disk folders.
+- `kind`, when given, is `"packages"` or `"service"`.
 - `ignore`, when given, is a list of patterns, as in `.gitignore`: one without a `/` matches a file's name in any
   folder (`*.md`), one with a `/` its whole path in the tree's folder (`docs/**`). `*` and `?` stay within a name, `**`
   crosses folders. A pattern can't reach outside the folder or hide forge's own files (`.luau`, `.toml`, `.rbxm`), and

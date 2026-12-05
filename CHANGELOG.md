@@ -4,6 +4,9 @@
 
 ### sync
 
+- Services (`Lighting`, `Workspace`, `SoundService`, and so on) can now sync their own saved properties, attributes and
+  tags as `_.toml` via `kind = "service"` across pull, diff, push, check and watch, leaving their children untouched
+  and listing unreadable properties as pull does (#65)
 - `forge sync push` now creates a synced tree whole when it is missing from Studio (including any missing enclosing
   folders from its `forge.toml` path), and `forge sync diff` lists it as on disk only (#64)
 

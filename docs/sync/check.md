@@ -10,7 +10,7 @@ forge sync check StarterGui.Hud   # one tree, by its Studio path or its folder
 
 For each tree it:
 1. reads the tree from Studio, as pull does, and writes it to files in memory (nothing on disk changes);
-2. builds a copy from those files in Studio, in a scratch folder in ServerStorage, as push builds new instances;
+2. builds a copy from those files in Studio, in a scratch folder in ServerStorage, as push builds new instances (a `kind = "service"` entry applies directly to the service inside the cancelled recording);
 3. reads the copy, and compares it with the original value by value, in the written form, which is exact.
 
 The copy is built inside an undo recording that's cancelled at the end, so the place and its undo history are as they
