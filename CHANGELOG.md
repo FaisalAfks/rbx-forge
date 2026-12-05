@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### build
+
+- Added `forge build` (`docs/build/README.md`) to build binary and XML places (`.rbxl`, `.rbxlx`) and models (`.rbxm`,
+  `.rbxmx`) directly from disk without Studio, including multi-place `--place` selection, `--tree` model exports,
+  service properties (`kind = "service"`), `MeshPart` `.rbxm` overlays, reference resolution, `forge build api` to
+  snapshot Studio reflection into `.forge-api.json` (`--api`), and the `build` MCP tool (#50)
+
 ### sync
 
 - Services (`Lighting`, `Workspace`, `SoundService`, and so on) can now sync their own saved properties, attributes and

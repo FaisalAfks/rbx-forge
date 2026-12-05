@@ -9,6 +9,8 @@ it needs one. A tool never knows about one game: a game says what it wants in it
 
 - **sync**: a whole game in git as readable files, code, UI, maps and models as one nested tree, and back into
   Studio ([guide](docs/sync/README.md)).
+- **build**: place (`.rbxl`/`.rbxlx`) and model (`.rbxm`/`.rbxmx`) files built from disk without Studio
+  ([guide](docs/build/README.md)).
 
 How the repo holds tools, and adding one: [docs/tools.md](docs/tools.md).
 
