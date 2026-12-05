@@ -42,15 +42,24 @@ pub struct Session {
     pub link: Link,
 }
 
-/// One tree as Studio has it now.
+/// One tree as Studio has it now (`node` is `None` when a tree isn't in Studio yet).
 pub struct StudioTree {
     /// Its Studio path, dotted (`StarterGui.Hud`).
     pub name: String,
-    pub node: Node,
+    pub node: Option<Node>,
     /// How long Studio took to read it.
     pub read_ms: f64,
     /// Scripts in it with an uncommitted draft, by full name.
     pub drafts: Vec<String>,
+}
+
+impl StudioTree {
+    /// The tree's root instance, or an error when it isn't in Studio.
+    pub fn require_node(&self) -> Result<&Node> {
+        self.node
+            .as_ref()
+            .ok_or_else(|| anyhow!("{} isn't in Studio", self.name))
+    }
 }
 
 /// Every tree, and what forge chose to read.
@@ -155,11 +164,23 @@ impl Session {
         classes.into_iter().collect()
     }
 
-    /// Reads every tree from Studio.
+    /// Reads every tree from Studio, failing if any tree isn't in the place.
     pub async fn read(&mut self, settings: &Settings) -> Result<StudioTrees> {
+        self.read_with(settings, false).await
+    }
+
+    /// Reads every tree from Studio; when `allow_missing` is true, trees missing from Studio come back with `node = None`.
+    pub async fn read_with(
+        &mut self,
+        settings: &Settings,
+        allow_missing: bool,
+    ) -> Result<StudioTrees> {
         let extra_classes = self.disk_classes();
         let reply = self
-            .ask("classes", json!({ "extraClasses": extra_classes }))
+            .ask(
+                "classes",
+                json!({ "extraClasses": extra_classes, "allowMissing": allow_missing }),
+            )
             .await?;
         let reflection: BTreeMap<String, Vec<select::Property>> =
             serde_json::from_value(reply["classes"].clone())
@@ -172,6 +193,7 @@ impl Session {
             "models": selection.models,
             "modelTimeoutMs": settings.sync.model_timeout_ms,
             "yieldEvery": settings.sync.yield_every,
+            "allowMissing": allow_missing,
         });
         let reply = self.ask("read", request.clone()).await?;
         let sent = reply["trees"]
@@ -181,8 +203,14 @@ impl Session {
         let mut trees = Vec::new();
         for (tree, sent) in self.trees.iter().zip(sent) {
             let name = tree.studio.join(".");
-            let node =
-                Node::from_json(&sent["tree"]).with_context(|| format!("{name} from Studio"))?;
+            let node = if sent["missing"].as_bool() == Some(true) || sent["tree"].is_null() {
+                None
+            } else {
+                Some(
+                    Node::from_json(&sent["tree"])
+                        .with_context(|| format!("{name} from Studio"))?,
+                )
+            };
             trees.push(StudioTree {
                 name,
                 node,
@@ -241,21 +269,28 @@ pub async fn pull(cx: &Cx, settings: &Settings, place: Option<&str>, force: bool
             );
             continue;
         }
+        let node = from.require_node()?;
         let files =
-            layout::write(&from.node, schema).with_context(|| format!("{} on disk", from.name))?;
-        read_back(&from.name, &from.node, &files, schema)?;
+            layout::write(node, schema).with_context(|| format!("{} on disk", from.name))?;
+        read_back(&from.name, node, &files, schema)?;
         let folder = session.root.join(&tree.disk);
         let plan = disk::plan(&folder, &files, &tree.ignore, force)
             .with_context(|| format!("can't pull {}", from.name))?;
-        work.push((from, tree.disk.display().to_string(), folder, files, plan));
+        work.push((
+            from,
+            node.walk().len(),
+            tree.disk.display().to_string(),
+            folder,
+            files,
+            plan,
+        ));
     }
-    for (from, disk_name, folder, files, plan) in &work {
+    for (from, count, disk_name, folder, files, plan) in &work {
         let start = Instant::now();
         disk::apply(folder, files, plan)?;
         say!(
-            "{} -> {disk_name}: {} instances; {} written, {} removed, {} unchanged (read {:.0} ms, write {} ms)",
+            "{} -> {disk_name}: {count} instances; {} written, {} removed, {} unchanged (read {:.0} ms, write {} ms)",
             from.name,
-            from.node.walk().len(),
             plan.write.len(),
             plan.remove.len(),
             plan.unchanged,
@@ -293,7 +328,7 @@ pub fn sourcemap(
 /// What differs between disk and Studio, tree by tree, going from disk to Studio.
 pub async fn diff(cx: &Cx, settings: &Settings, place: Option<&str>) -> Result<()> {
     let mut session = Session::open(cx, settings, place).await?;
-    let studio = session.read(settings).await?;
+    let studio = session.read_with(settings, true).await?;
     let schema = &studio.selection.schema;
     let mut total = 0;
     for (tree, from) in session.trees.iter().zip(&studio.trees) {
@@ -302,8 +337,19 @@ pub async fn diff(cx: &Cx, settings: &Settings, place: Option<&str>) -> Result<(
             say!("{} -> {}: {why}", from.name, tree.disk.display());
             continue;
         }
-        let changes = changes(tree.kind, &from.node, &folder, &tree.ignore, schema)
-            .with_context(|| format!("can't diff {}", from.name))?;
+        let changes = match &from.node {
+            Some(node) => changes(tree.kind, node, &folder, &tree.ignore, schema)
+                .with_context(|| format!("can't diff {}", from.name))?,
+            None => {
+                let on_disk = disk_tree(tree.kind, top_name(tree), &folder, &tree.ignore, schema)
+                    .with_context(|| format!("can't diff {}", from.name))?;
+                vec![diff::Change::Removed {
+                    path: String::new(),
+                    class: on_disk.class.clone(),
+                    inside: on_disk.walk().len().saturating_sub(1),
+                }]
+            }
+        };
         total += changes.len();
         if changes.is_empty() {
             say!("{} -> {}: no differences", from.name, tree.disk.display());
@@ -395,14 +441,23 @@ pub async fn check(
             );
         }
     }
-    let studio = session.read(settings).await?;
+    let studio = session.read_with(settings, true).await?;
     let schema = &studio.selection.schema;
     let mut copies = Vec::new();
+    let mut copy_paths = Vec::new();
+    let mut check_indices = Vec::new();
     let mut originals = Vec::new();
     for (tree, from) in session.trees.iter().zip(&studio.trees) {
+        let Some(node) = &from.node else {
+            say!(
+                "{}: not checked (missing from Studio; run `forge sync push` to create it)",
+                from.name
+            );
+            continue;
+        };
         // A packages tree's original is its files: the check is that Studio builds them whole.
         let on_disk = match tree.kind {
-            Kind::Synced => layout::read(&layout::write(&from.node, schema)?, schema)?,
+            Kind::Synced => layout::read(&layout::write(node, schema)?, schema)?,
             Kind::Packages => {
                 let folder = session.root.join(&tree.disk);
                 disk_tree(tree.kind, top_name(tree), &folder, &tree.ignore, schema)
@@ -410,9 +465,16 @@ pub async fn check(
             }
         };
         copies.push(plan::tree_json(&on_disk)?);
+        copy_paths.push(tree.studio.clone());
+        check_indices.push((from, originals.len()));
         originals.push(on_disk);
     }
+    if copies.is_empty() {
+        print_unsynced(&studio.selection);
+        return Ok(());
+    }
     let mut request = studio.request.clone();
+    request["trees"] = json!(copy_paths);
     request["copies"] = json!(copies);
     let reply = session.ask("check", request).await?;
     let back = reply["trees"]
@@ -435,7 +497,8 @@ pub async fn check(
         );
     }
     let mut total = 0;
-    for (i, (from, original)) in studio.trees.iter().zip(&originals).enumerate() {
+    for (i, (from, orig_i)) in check_indices.iter().enumerate() {
+        let original = &originals[*orig_i];
         let Some(at) = kept.iter().position(|k| *k == i) else {
             let why = reply["skipped"][i.to_string()]
                 .as_str()
@@ -485,7 +548,7 @@ pub async fn push(
     from: Option<&Path>,
 ) -> Result<()> {
     let mut session = Session::open(cx, settings, place).await?;
-    let studio = session.read(settings).await?;
+    let studio = session.read_with(settings, true).await?;
     let schema = &studio.selection.schema;
     let base = match from {
         Some(dir) => {
@@ -507,6 +570,9 @@ pub async fn push(
             tree.kind
         };
         if let Some(why) = missing(kind, &folder) {
+            if from_studio.node.is_none() && from.is_some() {
+                continue;
+            }
             bail!(
                 "{} has no files at {} to push: {why}",
                 from_studio.name,
@@ -515,11 +581,33 @@ pub async fn push(
         }
         let on_disk = disk_tree(kind, top_name(tree), &folder, &tree.ignore, schema)
             .with_context(|| format!("can't read {}", folder.display()))?;
-        let paths = layout::disk_paths(&from_studio.node, schema);
-        let p = plan::plan(&from_studio.node, paths, &on_disk)
-            .with_context(|| format!("can't plan {}", from_studio.name))?;
-        let in_studio = layout::read(&layout::write(&from_studio.node, schema)?, schema)?;
-        let changes = diff::diff(&in_studio, &on_disk)?;
+        let (p, changes) = match &from_studio.node {
+            Some(node) => {
+                let paths = layout::disk_paths(node, schema);
+                let p = plan::plan(node, paths, &on_disk)
+                    .with_context(|| format!("can't plan {}", from_studio.name))?;
+                let in_studio = layout::read(&layout::write(node, schema)?, schema)?;
+                let changes = diff::diff(&in_studio, &on_disk)?;
+                (p, changes)
+            }
+            None => {
+                if tree.studio.len() < 2 {
+                    bail!(
+                        "{} can't be created because its Studio path has no parent service",
+                        from_studio.name
+                    );
+                }
+                let parent_path = &tree.studio[..tree.studio.len() - 1];
+                let p = plan::plan_missing(parent_path, &on_disk)
+                    .with_context(|| format!("can't plan {}", from_studio.name))?;
+                let changes = vec![diff::Change::Added {
+                    path: String::new(),
+                    class: on_disk.class.clone(),
+                    inside: on_disk.walk().len().saturating_sub(1),
+                }];
+                (p, changes)
+            }
+        };
         if !changes.is_empty() {
             lines.push(format!("{} <- {}", from_studio.name, tree.disk.display()));
             lines.extend(changes.iter().map(|c| format!("  {}", c.push_line())));
@@ -635,10 +723,14 @@ fn backup(
     };
     let dir = forge_dir.join("backup").join(folder);
     for (tree, from) in trees.iter().zip(&studio.trees) {
-        let files = layout::write(&from.node, &studio.selection.schema)?;
+        let Some(node) = &from.node else {
+            continue;
+        };
+        let files = layout::write(node, &studio.selection.schema)?;
         layout::write_files(&dir.join(&tree.disk), &files)
             .with_context(|| format!("can't write the backup in {}", dir.display()))?;
     }
+    std::fs::create_dir_all(&dir).with_context(|| format!("can't create {}", dir.display()))?;
     std::fs::write(
         forge_dir.join(".gitignore"),
         "# forge's own files (backups): never committed\n*\n",
@@ -715,6 +807,7 @@ pub async fn status(cx: &Cx, settings: &Settings, place: Option<&str>) -> Result
                 "tool": "sync",
                 "action": "drafts",
                 "trees": paths,
+                "allowMissing": true,
             });
             match link
                 .as_mut()

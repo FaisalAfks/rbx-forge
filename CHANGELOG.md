@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### sync
+
+- `forge sync push` now creates a synced tree whole when it is missing from Studio (including any missing enclosing
+  folders from its `forge.toml` path), and `forge sync diff` lists it as on disk only (#64)
+
 ## 0.3.0 - 2026-12-01
 
 ### sync

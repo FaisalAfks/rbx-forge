@@ -32,13 +32,20 @@ function read.replace(id: number, inst: Instance)
 end
 
 -- The instance a forge.toml path names: a service, then one child per name. Two children with the same name would
--- make the path mean either, so that's an error.
-local function resolve(path: { string }): Instance
-	local ok, service = pcall(game.FindService, game, path[1])
-	if not ok or service == nil then
+-- make the path mean either, so that's an error. When `allowMissing` is true, returns nil if the path isn't in Studio.
+local function resolve(path: { string }, allowMissing: boolean?): Instance?
+	local ok, rawService = pcall(game.FindService, game, path[1])
+	local service: Instance? = if ok then rawService else nil
+	if not ok then
 		error(`{path[1]} isn't a service in this place`)
 	end
-	local node: Instance = service
+	if service == nil then
+		if allowMissing then
+			return nil
+		end
+		error(`{path[1]} isn't a service in this place`)
+	end
+	local node: Instance = service :: Instance
 	for i = 2, #path do
 		local found: Instance? = nil
 		for _, child in node:GetChildren() do
@@ -52,6 +59,9 @@ local function resolve(path: { string }): Instance
 			end
 		end
 		if found == nil then
+			if allowMissing then
+				return nil
+			end
 			error(`{node:GetFullName()} has no child named {path[i]}`)
 		end
 		node = found :: Instance
@@ -61,7 +71,7 @@ end
 
 -- The instance a forge.toml path names (for the watcher).
 function read.root(path: { string }): Instance
-	return resolve(path)
+	return resolve(path) :: Instance
 end
 
 -- Model files kept while a watch runs, so a tree read again after a small change doesn't serialize every MeshPart
@@ -81,7 +91,7 @@ end
 
 -- Every saved instance under `root`, root first, parents before children.
 local function saved(root: Instance): { Instance }
-	local out = {}
+	local out: { Json } = {}
 	local function visit(inst: Instance)
 		if not inst.Archivable then
 			return
@@ -105,15 +115,18 @@ local function hasDraft(script: LuaSourceContainer, editorText: string): boolean
 end
 
 -- Every script under the trees with an uncommitted draft, by full name, per tree.
-function read.drafts(trees: { { string } }): Json
-	local out = {}
+function read.drafts(trees: { { string } }, allowMissing: boolean?): Json
+	local out: { Json } = {}
 	for _, path in trees do
 		local list = {}
-		for _, inst in saved(resolve(path)) do
-			if inst:IsA("LuaSourceContainer") then
-				local script = inst :: LuaSourceContainer
-				if hasDraft(script, ScriptEditorService:GetEditorSource(script)) then
-					table.insert(list, inst:GetFullName())
+		local target = resolve(path, allowMissing)
+		if target then
+			for _, inst in saved(target) do
+				if inst:IsA("LuaSourceContainer") then
+					local script = inst :: LuaSourceContainer
+					if hasDraft(script, ScriptEditorService:GetEditorSource(script)) then
+						table.insert(list, inst:GetFullName())
+					end
 				end
 			end
 		end
@@ -146,11 +159,14 @@ local function addClass(classes: { [string]: any }, class: string)
 	classes[class] = list
 end
 
-function read.classes(trees: { { string } }, extraClasses: { string }?): Json
+function read.classes(trees: { { string } }, extraClasses: { string }?, allowMissing: boolean?): Json
 	local classes = {}
 	for _, path in trees do
-		for _, inst in saved(resolve(path)) do
-			addClass(classes, inst.ClassName)
+		local target = resolve(path, allowMissing)
+		if target then
+			for _, inst in saved(target) do
+				addClass(classes, inst.ClassName)
+			end
 		end
 	end
 	if extraClasses then
@@ -183,7 +199,7 @@ end
 
 -- The names from `game` down to an instance outside the tree.
 local function names(inst: Instance): { string }?
-	local out = {}
+	local out: { Json } = {}
 	local node: Instance? = inst
 	while node and node ~= game do
 		table.insert(out, 1, node.Name)
@@ -209,7 +225,7 @@ local function encode(v: any, ids: { [Instance]: number }, where: string): Json
 	elseif t == "Vector3int16" then
 		return { v.X, v.Y, v.Z }
 	elseif t == "CFrame" then
-		local out = {}
+		local out: { Json } = {}
 		for _, c in { v:GetComponents() } do
 			table.insert(out, num(c))
 		end
@@ -231,13 +247,13 @@ local function encode(v: any, ids: { [Instance]: number }, where: string): Json
 	elseif t == "Content" then
 		return v.Uri or ""
 	elseif t == "NumberSequence" then
-		local out = {}
+		local out: { Json } = {}
 		for _, k in v.Keypoints do
 			table.insert(out, { num(k.Time), num(k.Value), num(k.Envelope) })
 		end
 		return out
 	elseif t == "ColorSequence" then
-		local out = {}
+		local out: { Json } = {}
 		for _, k in v.Keypoints do
 			table.insert(out, { num(k.Time), rgb(k.Value) })
 		end
@@ -260,7 +276,7 @@ local function encode(v: any, ids: { [Instance]: number }, where: string): Json
 	elseif t == "Ray" then
 		return { origin = xyz(v.Origin), direction = xyz(v.Direction) }
 	elseif t == "Faces" then
-		local out = {}
+		local out: { Json } = {}
 		for _, face in Enum.NormalId:GetEnumItems() do
 			if (v :: any)[face.Name] then
 				table.insert(out, face.Name)
@@ -268,7 +284,7 @@ local function encode(v: any, ids: { [Instance]: number }, where: string): Json
 		end
 		return out
 	elseif t == "Axes" then
-		local out = {}
+		local out: { Json } = {}
 		for _, axis in { "X", "Y", "Z" } do
 			if (v :: any)[axis] then
 				table.insert(out, axis)
@@ -276,7 +292,7 @@ local function encode(v: any, ids: { [Instance]: number }, where: string): Json
 		end
 		return out
 	elseif t == "SecurityCapabilities" then
-		local out = {}
+		local out: { Json } = {}
 		for _, item in Enum.SecurityCapability:GetEnumItems() do
 			if v:Contains(item) then
 				table.insert(out, item.Name)
@@ -344,6 +360,7 @@ export type ReadRequest = {
 	models: { string },
 	modelTimeoutMs: number,
 	yieldEvery: number,
+	allowMissing: boolean?,
 }
 
 -- Values read through a method instead of a property, by `Class.Property`, with the value they have when unset.
@@ -369,11 +386,16 @@ function read.trees(request: ReadRequest, roots: { Instance }?): Json
 	end
 	local nextId = 0
 	local sinceYield = 0
-	local out = {}
+	local out: { Json } = {}
 	lastRead = {}
 	for i, path in request.trees do
 		local started = os.clock()
-		local list = saved(if roots then roots[i] else resolve(path))
+		local target = if roots then roots[i] else resolve(path, request.allowMissing)
+		if target == nil then
+			table.insert(out, { missing = true, ms = (os.clock() - started) * 1000, drafts = {} })
+			continue
+		end
+		local list = saved(target :: Instance)
 		local ids: { [Instance]: number } = {}
 		for _, inst in list do
 			nextId += 1

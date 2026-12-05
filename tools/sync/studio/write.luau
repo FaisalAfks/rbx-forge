@@ -49,11 +49,12 @@ local function target(ref: Json, built: Built): Instance
 		end
 		return inst
 	end
-	local ok, node = pcall(game.FindService, game, ref[1])
+	local ok, rawNode = pcall(game.FindService, game, ref[1])
+	local node: Instance? = if ok then rawNode else nil
 	if not ok or node == nil then
 		error(`a reference names {table.concat(ref, ".")}, which isn't in the place`)
 	end
-	local inst: Instance = node
+	local inst: Instance = node :: Instance
 	for i = 2, #ref do
 		local child = inst:FindFirstChild(ref[i])
 		if child == nil then
@@ -62,6 +63,38 @@ local function target(ref: Json, built: Built): Instance
 		inst = child
 	end
 	return inst
+end
+
+-- Resolves or creates the parent container under `game` for a tree that wasn't in Studio yet.
+local function parentAt(path: { string }): Instance
+	local ok, rawService = pcall(game.GetService, game, path[1])
+	local service: Instance? = if ok then rawService else nil
+	if not ok or service == nil then
+		error(`{path[1]} isn't a service in this place`)
+	end
+	local node: Instance = service :: Instance
+	for i = 2, #path do
+		local found: Instance? = nil
+		for _, child in node:GetChildren() do
+			if child.Name == path[i] then
+				if found then
+					error(
+						`two children of {node:GetFullName()} are named {path[i]}: rename one so forge.toml names one`
+					)
+				end
+				found = child
+			end
+		end
+		if found == nil then
+			local folder = Instance.new("Folder")
+			folder.Name = path[i]
+			folder.Parent = node
+			node = folder
+		else
+			node = found :: Instance
+		end
+	end
+	return node
 end
 
 -- A value in the JSON form for its disk type, as a Roblox value. `current` is what the property holds now, which an
@@ -236,12 +269,16 @@ end
 local function runTree(ops: { Json }, commitText: boolean)
 	local built: Built = {}
 	local later: { () -> () } = {}
-	local roots: { { inst: Instance, parent: Json } } = {}
+	local roots: { { inst: Instance, parent: Json, parentPath: { string }? } } = {}
 	local sources: { Source } = {}
 	-- New subtrees and replaced models first, so everything a value can point at exists.
 	for _, op in ops do
 		if op.op == "add" then
-			table.insert(roots, { inst = build(op.tree, built, later, sources), parent = op.parent })
+			table.insert(roots, {
+				inst = build(op.tree, built, later, sources),
+				parent = op.parent,
+				parentPath = op.parentPath,
+			})
 		elseif op.op == "model" then
 			remodel(op.id, op.model)
 		end
@@ -273,7 +310,7 @@ local function runTree(ops: { Json }, commitText: boolean)
 		end
 	end
 	for _, r in roots do
-		r.inst.Parent = target(r.parent, built)
+		r.inst.Parent = if r.parentPath then parentAt(r.parentPath) else target(r.parent, built)
 	end
 	-- Script text through ScriptEditorService (decision 0005), once the scripts are in the place.
 	for _, s in sources do

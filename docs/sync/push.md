@@ -46,6 +46,8 @@ Without a click, the plan is still printed, the backup is still written, and the
   added, so it stays the same instance.
 - New instances are built from the files first, unparented, so references between them can be set before any appears
   in the place. MeshParts start from their model file (decision 0011).
+- A synced tree missing from Studio is created whole under its parent path (making any missing enclosing `Folder`s
+  from its `forge.toml` path along the way).
 - A property the files don't have is set back to its default (the value a new instance of the class has).
 - A path whose class changed is replaced whole.
 - Removed instances are unparented, not destroyed, so undo can bring them back.

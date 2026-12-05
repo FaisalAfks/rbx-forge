@@ -521,3 +521,62 @@ places = ["mission"]
         "{backups:?}"
     );
 }
+
+#[test]
+fn diff_and_push_create_a_tree_missing_from_studio() {
+    let server = Server::new("missing-tree");
+    let repo = game_repo(&server);
+    let hud = repo.join("ui").join("hud");
+    std::fs::create_dir_all(&hud).unwrap();
+    std::fs::write(
+        hud.join("_.toml"),
+        "class = \"Frame\"\nname = \"Hud\"\nSize = [0, 340, 0, 66]\n",
+    )
+    .unwrap();
+    std::fs::write(hud.join("Main.luau"), "return 1\n").unwrap();
+
+    assert!(server.forge(&["status"], &repo).0);
+    let requests = server.studio_with(
+        42,
+        json!({ "trees": [ { "missing": true, "ms": 1, "drafts": [] } ] }),
+        json!({ "drafts": [[]] }),
+    );
+
+    let (ok, out) = server.forge(&["sync", "diff"], &repo);
+    assert!(ok, "{out}");
+    assert!(
+        out.contains("- (top) (Frame, 1 inside): on disk only"),
+        "{out}"
+    );
+    let classes_req = requests.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert_eq!(classes_req["allowMissing"], true);
+    assert!(
+        classes_req["extraClasses"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c == "Frame"),
+        "{classes_req}"
+    );
+    let _read_req = requests.recv_timeout(Duration::from_secs(5)).unwrap();
+
+    let (ok, out) = server.forge(&["sync", "push"], &repo);
+    assert!(ok, "{out}");
+    assert!(
+        out.contains("0 changed, 2 added, 0 removed, 0 moved"),
+        "{out}"
+    );
+    assert!(out.contains("+ (top) (Frame, 1 inside): added"), "{out}");
+    assert!(out.contains("applied in Studio"), "{out}");
+
+    // Drain classes + read + push requests and inspect the push payload.
+    let _ = requests.recv_timeout(Duration::from_secs(5)).unwrap();
+    let _ = requests.recv_timeout(Duration::from_secs(5)).unwrap();
+    let push_req = requests.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert_eq!(push_req["action"], "push");
+    let op = &push_req["pushTrees"][0]["ops"][0];
+    assert_eq!(op["op"], "add");
+    assert_eq!(op["parentPath"], json!(["StarterGui"]));
+    assert_eq!(op["tree"]["name"], "Hud");
+    assert_eq!(op["tree"]["class"], "Frame");
+}

@@ -26,5 +26,6 @@ with the disk side first.
 A subtree found whole under another path is one move, not a removal and an addition. Without watch's live map, a
 move is found by content, so a subtree that was moved and edited at once shows as removed and added.
 
-A tree that was never pulled says `not pulled yet`. When nothing differs it says `disk and Studio match`. Scripts with
+A tree that was never pulled says `not pulled yet`. A tree on disk that isn't in Studio yet shows as
+`- (top) (Class, N inside): on disk only`. When nothing differs it says `disk and Studio match`. Scripts with
 an uncommitted draft are listed after it, as with pull.
