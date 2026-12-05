@@ -33,8 +33,13 @@ end
 
 -- The instance a forge.toml path names: a service, then one child per name. Two children with the same name would
 -- make the path mean either, so that's an error. When `allowMissing` is true, returns nil if the path isn't in Studio.
-local function resolve(path: { string }, allowMissing: boolean?): Instance?
-	local ok, rawService = pcall(game.FindService, game, path[1])
+local function resolve(path: { string }, allowMissing: boolean?, serviceOnly: boolean?): Instance?
+	local ok, rawService
+	if serviceOnly then
+		ok, rawService = pcall(game.GetService, game, path[1])
+	else
+		ok, rawService = pcall(game.FindService, game, path[1])
+	end
 	local service: Instance? = if ok then rawService else nil
 	if not ok then
 		error(`{path[1]} isn't a service in this place`)
@@ -44,6 +49,9 @@ local function resolve(path: { string }, allowMissing: boolean?): Instance?
 			return nil
 		end
 		error(`{path[1]} isn't a service in this place`)
+	end
+	if serviceOnly then
+		return service
 	end
 	local node: Instance = service :: Instance
 	for i = 2, #path do
@@ -70,8 +78,8 @@ local function resolve(path: { string }, allowMissing: boolean?): Instance?
 end
 
 -- The instance a forge.toml path names (for the watcher).
-function read.root(path: { string }): Instance
-	return resolve(path) :: Instance
+function read.root(path: { string }, serviceOnly: boolean?): Instance
+	return resolve(path, false, serviceOnly) :: Instance
 end
 
 -- Model files kept while a watch runs, so a tree read again after a small change doesn't serialize every MeshPart
@@ -90,13 +98,16 @@ function read.forgetModel(inst: Instance)
 end
 
 -- Every saved instance under `root`, root first, parents before children.
-local function saved(root: Instance): { Instance }
-	local out: { Json } = {}
+local function saved(root: Instance, shallow: boolean?): { Instance }
+	local out = {}
 	local function visit(inst: Instance)
 		if not inst.Archivable then
 			return
 		end
 		table.insert(out, inst)
+		if shallow then
+			return
+		end
 		for _, child in inst:GetChildren() do
 			visit(child)
 		end
@@ -115,17 +126,20 @@ local function hasDraft(script: LuaSourceContainer, editorText: string): boolean
 end
 
 -- Every script under the trees with an uncommitted draft, by full name, per tree.
-function read.drafts(trees: { { string } }, allowMissing: boolean?): Json
-	local out: { Json } = {}
-	for _, path in trees do
+function read.drafts(trees: { { string } }, allowMissing: boolean?, shallow: { boolean }?): Json
+	local out = {}
+	for i, path in trees do
 		local list = {}
-		local target = resolve(path, allowMissing)
-		if target then
-			for _, inst in saved(target) do
-				if inst:IsA("LuaSourceContainer") then
-					local script = inst :: LuaSourceContainer
-					if hasDraft(script, ScriptEditorService:GetEditorSource(script)) then
-						table.insert(list, inst:GetFullName())
+		local isShallow = shallow ~= nil and shallow[i] == true
+		if not isShallow then
+			local target = resolve(path, allowMissing)
+			if target then
+				for _, inst in saved(target) do
+					if inst:IsA("LuaSourceContainer") then
+						local script = inst :: LuaSourceContainer
+						if hasDraft(script, ScriptEditorService:GetEditorSource(script)) then
+							table.insert(list, inst:GetFullName())
+						end
 					end
 				end
 			end
@@ -159,12 +173,18 @@ local function addClass(classes: { [string]: any }, class: string)
 	classes[class] = list
 end
 
-function read.classes(trees: { { string } }, extraClasses: { string }?, allowMissing: boolean?): Json
+function read.classes(
+	trees: { { string } },
+	extraClasses: { string }?,
+	allowMissing: boolean?,
+	shallow: { boolean }?
+): Json
 	local classes = {}
-	for _, path in trees do
-		local target = resolve(path, allowMissing)
+	for i, path in trees do
+		local isShallow = shallow ~= nil and shallow[i] == true
+		local target = resolve(path, allowMissing, isShallow)
 		if target then
-			for _, inst in saved(target) do
+			for _, inst in saved(target, isShallow) do
 				addClass(classes, inst.ClassName)
 			end
 		end
@@ -354,6 +374,7 @@ end
 
 export type ReadRequest = {
 	trees: { { string } },
+	shallow: { boolean }?,
 	classes: { string },
 	properties: { [string]: { [string]: string } },
 	methods: { [string]: { [string]: string } },
@@ -390,12 +411,13 @@ function read.trees(request: ReadRequest, roots: { Instance }?): Json
 	lastRead = {}
 	for i, path in request.trees do
 		local started = os.clock()
-		local target = if roots then roots[i] else resolve(path, request.allowMissing)
+		local isShallow = request.shallow ~= nil and request.shallow[i] == true
+		local target = if roots then roots[i] else resolve(path, request.allowMissing, isShallow)
 		if target == nil then
 			table.insert(out, { missing = true, ms = (os.clock() - started) * 1000, drafts = {} })
 			continue
 		end
-		local list = saved(target :: Instance)
+		local list = saved(target :: Instance, isShallow)
 		local ids: { [Instance]: number } = {}
 		for _, inst in list do
 			nextId += 1

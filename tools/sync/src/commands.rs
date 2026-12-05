@@ -102,6 +102,10 @@ impl Session {
         self.trees.iter().map(|t| &t.studio).collect()
     }
 
+    fn shallow_flags(&self) -> Vec<bool> {
+        self.trees.iter().map(|t| t.kind == Kind::Service).collect()
+    }
+
     /// Asks the plugin's sync side for something.
     pub async fn ask(&mut self, action: &str, request: Json) -> Result<Json> {
         self.ask_for(action, request, None).await
@@ -117,6 +121,7 @@ impl Session {
         request["tool"] = json!("sync");
         request["action"] = json!(action);
         request["trees"] = json!(self.tree_paths());
+        request["shallow"] = json!(self.shallow_flags());
         self.link
             .ask_studio_for(self.place, request, timeout_ms)
             .await
@@ -398,6 +403,17 @@ pub fn disk_tree(
     match kind {
         Kind::Synced => layout::read(&layout::read_dir(folder, ignore)?, schema)
             .context("reading the files on disk"),
+        Kind::Service => {
+            let node = layout::read(&layout::read_dir(folder, ignore)?, schema)
+                .context("reading the files on disk")?;
+            if !node.children.is_empty() || node.source.is_some() || node.model.is_some() {
+                bail!(
+                    "{}: a service entry holds only `_.toml` with the service's own properties (no child instances)",
+                    folder.display()
+                );
+            }
+            Ok(node)
+        }
         Kind::Packages => {
             let node = packages::read(folder, name)?;
             layout::read(&layout::write(&node, schema)?, schema)
@@ -409,7 +425,7 @@ pub fn disk_tree(
 /// Why a tree's folder has nothing to compare yet, if it hasn't.
 pub fn missing(kind: Kind, folder: &Path) -> Option<&'static str> {
     match kind {
-        Kind::Synced if !folder.join("_.toml").is_file() => Some("not pulled yet"),
+        Kind::Synced | Kind::Service if !folder.join("_.toml").is_file() => Some("not pulled yet"),
         Kind::Packages if !folder.is_dir() => {
             Some("no packages yet: run `wally install` (or `pesde install`)")
         }
@@ -445,6 +461,7 @@ pub async fn check(
     let schema = &studio.selection.schema;
     let mut copies = Vec::new();
     let mut copy_paths = Vec::new();
+    let mut copy_shallow = Vec::new();
     let mut check_indices = Vec::new();
     let mut originals = Vec::new();
     for (tree, from) in session.trees.iter().zip(&studio.trees) {
@@ -457,7 +474,7 @@ pub async fn check(
         };
         // A packages tree's original is its files: the check is that Studio builds them whole.
         let on_disk = match tree.kind {
-            Kind::Synced => layout::read(&layout::write(node, schema)?, schema)?,
+            Kind::Synced | Kind::Service => layout::read(&layout::write(node, schema)?, schema)?,
             Kind::Packages => {
                 let folder = session.root.join(&tree.disk);
                 disk_tree(tree.kind, top_name(tree), &folder, &tree.ignore, schema)
@@ -466,6 +483,7 @@ pub async fn check(
         };
         copies.push(plan::tree_json(&on_disk)?);
         copy_paths.push(tree.studio.clone());
+        copy_shallow.push(tree.kind == Kind::Service);
         check_indices.push((from, originals.len()));
         originals.push(on_disk);
     }
@@ -475,6 +493,7 @@ pub async fn check(
     }
     let mut request = studio.request.clone();
     request["trees"] = json!(copy_paths);
+    request["shallow"] = json!(copy_shallow);
     request["copies"] = json!(copies);
     let reply = session.ask("check", request).await?;
     let back = reply["trees"]
@@ -803,10 +822,12 @@ pub async fn status(cx: &Cx, settings: &Settings, place: Option<&str>) -> Result
             say!("{label}: no [[sync]] trees");
         } else {
             let paths: Vec<&Vec<String>> = trees.iter().map(|t| &t.studio).collect();
+            let shallow: Vec<bool> = trees.iter().map(|t| t.kind == Kind::Service).collect();
             let request = json!({
                 "tool": "sync",
                 "action": "drafts",
                 "trees": paths,
+                "shallow": shallow,
                 "allowMissing": true,
             });
             match link

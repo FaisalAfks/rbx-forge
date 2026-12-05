@@ -12,6 +12,7 @@ local watch = {}
 
 export type Request = {
 	trees: { { string } },
+	shallow: { boolean }?,
 	properties: { [string]: { [string]: string } },
 	methods: { [string]: { [string]: string } },
 	quietMs: number,
@@ -34,9 +35,13 @@ end
 -- Starts watching, replacing any watch already running. `notify` sends an event to forge.
 function watch.start(request: Request, notify: (event: any) -> ())
 	watch.stop()
+	local function isShallow(i: number): boolean
+		return request.shallow ~= nil and request.shallow[i] == true
+	end
+
 	local roots: { Instance } = {}
-	for _, path in request.trees do
-		table.insert(roots, read.root(path))
+	for i, path in request.trees do
+		table.insert(roots, read.root(path, isShallow(i)))
 	end
 	local running = true
 	local connections: { RBXScriptConnection } = {}
@@ -89,7 +94,11 @@ function watch.start(request: Request, notify: (event: any) -> ())
 
 	local function treeOf(inst: Instance): number?
 		for i, root in roots do
-			if inst == root or inst:IsDescendantOf(root) then
+			if isShallow(i) then
+				if inst == root then
+					return i
+				end
+			elseif inst == root or inst:IsDescendantOf(root) then
 				return i
 			end
 		end
@@ -98,22 +107,24 @@ function watch.start(request: Request, notify: (event: any) -> ())
 
 	for i, root in roots do
 		follow(root, i)
-		for _, d in root:GetDescendants() do
-			follow(d, i)
-		end
-		table.insert(
-			connections,
-			root.DescendantAdded:Connect(function(d)
+		if not isShallow(i) then
+			for _, d in root:GetDescendants() do
 				follow(d, i)
-				mark(i)
-			end)
-		)
-		table.insert(
-			connections,
-			root.DescendantRemoving:Connect(function()
-				mark(i)
-			end)
-		)
+			end
+			table.insert(
+				connections,
+				root.DescendantAdded:Connect(function(d)
+					follow(d, i)
+					mark(i)
+				end)
+			)
+			table.insert(
+				connections,
+				root.DescendantRemoving:Connect(function()
+					mark(i)
+				end)
+			)
+		end
 	end
 	table.insert(
 		connections,

@@ -72,6 +72,8 @@ pub enum Kind {
     /// Disk alone (`kind = "packages"`, decision 0021): files `wally install` or `pesde install` made, read the way
     /// Rojo reads them. forge pushes them and never writes into the folder.
     Packages,
+    /// A Roblox service's own saved properties, attributes and tags alone (no children): `<folder>/_.toml`.
+    Service,
 }
 
 impl Kind {
@@ -80,6 +82,7 @@ impl Kind {
         match self {
             Kind::Synced => "",
             Kind::Packages => " (packages: disk owns it)",
+            Kind::Service => " (service properties only)",
         }
     }
 }
@@ -89,6 +92,7 @@ impl Kind {
 #[serde(rename_all = "lowercase")]
 enum FileKind {
     Packages,
+    Service,
 }
 
 #[derive(Deserialize)]
@@ -110,6 +114,7 @@ pub fn read(game: &CoreGame) -> Result<Game> {
             let kind = match t.kind {
                 None => Kind::Synced,
                 Some(FileKind::Packages) => Kind::Packages,
+                Some(FileKind::Service) => Kind::Service,
             };
             let ignore = match (kind, t.ignore) {
                 (_, None) => Ignore::default(),
@@ -117,7 +122,9 @@ pub fn read(game: &CoreGame) -> Result<Game> {
                     "{:?}: a packages tree can't have `ignore`; forge reads only scripts in packages",
                     t.disk
                 ),
-                (Kind::Synced, Some(p)) => Ignore::new(p).with_context(|| format!("{:?}", t.disk))?,
+                (Kind::Synced | Kind::Service, Some(p)) => {
+                    Ignore::new(p).with_context(|| format!("{:?}", t.disk))?
+                }
             };
             let places = check_places(t.places, &t.disk, &game.places)?;
             check_tree(t.studio.names(), &t.disk, kind, ignore, places)
@@ -190,12 +197,19 @@ fn check_tree(
     if studio.is_empty() || studio.iter().any(String::is_empty) {
         bail!("studio path {:?} has an empty name", studio.join("."));
     }
-    if studio.len() < 2 {
-        bail!(
-            "studio path {:?} is a whole service; name a part of it, like \"{}.Hud\"",
+    match kind {
+        Kind::Service if studio.len() != 1 => bail!(
+            "service entry {:?} names a child inside {}; set a service name alone, like \"{}\", or drop `kind = \"service\"`",
+            studio.join("."),
             studio[0],
             studio[0]
-        );
+        ),
+        Kind::Synced | Kind::Packages if studio.len() < 2 => bail!(
+            "studio path {:?} is a whole service; name a part of it, like \"{}.Hud\", or set `kind = \"service\"` for its properties",
+            studio[0],
+            studio[0]
+        ),
+        _ => {}
     }
     let disk_path = PathBuf::from(disk);
     let inside = disk_path
@@ -214,12 +228,17 @@ fn check_tree(
 }
 
 /// Two trees in the same place can't share a part of the place or a folder, or the same file would be written from
-/// two places.
+/// two places. A `kind = "service"` entry syncs only the service's own properties, so it never overlaps trees under it.
 fn check_no_overlap(trees: &[&Tree], place: Option<&str>) -> Result<()> {
     let suffix = place.map_or_else(String::new, |p| format!(" in place `{p}`"));
     for (i, a) in trees.iter().enumerate() {
         for b in &trees[i + 1..] {
-            if a.studio.starts_with(&b.studio) || b.studio.starts_with(&a.studio) {
+            let studio_overlaps = if a.kind == Kind::Service || b.kind == Kind::Service {
+                a.kind == b.kind && a.studio == b.studio
+            } else {
+                a.studio.starts_with(&b.studio) || b.studio.starts_with(&a.studio)
+            };
+            if studio_overlaps {
                 bail!(
                     "studio paths {:?} and {:?} overlap{suffix}",
                     a.studio.join("."),
@@ -474,5 +493,40 @@ ignore = [\"*.md\"]"
         "#;
         let err = error(disk_overlap);
         assert!(err.contains("overlap") && err.contains("hub"), "{err}");
+    }
+
+    #[test]
+    fn reads_service_entries_and_checks_overlaps() {
+        let g = game(
+            r#"
+            place = 1
+            [[sync]]
+            studio = "Lighting"
+            disk = "services/lighting"
+            kind = "service"
+
+            [[sync]]
+            studio = "Lighting.Atmosphere"
+            disk = "services/atmosphere"
+            "#,
+        )
+        .unwrap();
+        assert_eq!(g.trees[0].kind, Kind::Service);
+        assert_eq!(g.trees[0].studio, ["Lighting"]);
+        assert_eq!(g.trees[1].kind, Kind::Synced);
+
+        assert!(
+            error(
+                "place = 1\n[[sync]]\nstudio = \"Lighting.Fog\"\ndisk = \"a\"\nkind = \"service\""
+            )
+            .contains("service entry")
+        );
+        assert!(
+            error(
+                "place = 1\n[[sync]]\nstudio = \"Lighting\"\ndisk = \"a\"\nkind = \"service\"\n\
+                 [[sync]]\nstudio = \"Lighting\"\ndisk = \"b\"\nkind = \"service\""
+            )
+            .contains("overlap")
+        );
     }
 }

@@ -55,11 +55,11 @@ end
 
 function sync.handle(request: any, context: Context): any
 	if request.action == "classes" then
-		return read.classes(request.trees, request.extraClasses, request.allowMissing)
+		return read.classes(request.trees, request.extraClasses, request.allowMissing, request.shallow)
 	elseif request.action == "read" then
 		return read.trees(request)
 	elseif request.action == "drafts" then
-		return read.drafts(request.trees, request.allowMissing)
+		return read.drafts(request.trees, request.allowMissing, request.shallow)
 	elseif request.action == "push" then
 		return push(request, context)
 	elseif request.action == "check" then

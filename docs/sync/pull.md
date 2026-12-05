@@ -19,7 +19,8 @@ ServerStorage.Hud -> game/hud: 96 instances; 33 written, 0 removed, 0 unchanged 
 ## What it reads
 
 From the Studio that has the place open (one only):
-- **every instance under each tree** that Studio saves. An instance with `Archivable` off isn't saved by Studio, so it
+- **every instance under each tree** that Studio saves (for `kind = "service"`, only the service itself with its own
+  saved properties, attributes and tags — never its children). An instance with `Archivable` off isn't saved by Studio, so it
   and everything under it are left out;
 - **saved properties** that differ from their default and that a plugin can both read and write, and aren't
   deprecated (decision 0006);

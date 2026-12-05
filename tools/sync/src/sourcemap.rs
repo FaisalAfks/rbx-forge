@@ -86,6 +86,9 @@ pub fn build_place(game: &Game, place: Option<&str>, non_scripts: bool) -> Resul
     let mut root = Entry::new(&name, "DataModel");
     root.files.push(forge_core::game::FILE_NAME.to_string());
     for tree in game.trees_for(place_name) {
+        if tree.kind == Kind::Service {
+            continue;
+        }
         let top = tree_entry(&game.root, &tree)
             .with_context(|| format!("can't map {}", tree.studio.join(".")))?;
         let (last, path) = tree.studio.split_last().expect("checked in trees::read");
@@ -130,6 +133,7 @@ fn tree_entry(root: &Path, tree: &Tree) -> Result<Entry> {
             let path_of = |id: u32| Some(format!("{disk}/{}", slashes(files.get(&id)?)));
             Ok(from_packages(&node, &path_of))
         }
+        Kind::Service => Ok(Entry::new(name, name)),
     }
 }
 

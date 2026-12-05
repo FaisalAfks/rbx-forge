@@ -296,7 +296,13 @@ local function runTree(ops: { Json }, commitText: boolean)
 			set(read.instance(op.id), op.name, op.type, op.value, built)
 		elseif kind == "reset" then
 			local inst: any = read.instance(op.id)
-			local fresh: any = Instance.new(inst.ClassName)
+			local ok, rawFresh = pcall(Instance.new, inst.ClassName)
+			local fresh: any = if ok then rawFresh else nil
+			if not ok or fresh == nil then
+				error(
+					`can't reset {inst.ClassName}.{op.name} because Studio can't construct a blank {inst.ClassName}: set it in _.toml`
+				)
+			end
 			inst[op.name] = fresh[op.name]
 			fresh:Destroy()
 		elseif kind == "attribute" then
@@ -352,33 +358,51 @@ function write.check(request: any): Json
 			local folder = Instance.new("Folder")
 			folder.Name = "forge check (removed when the check ends)"
 			folder.Parent = game:GetService("ServerStorage")
-			local roots, paths, kept, skipped = {}, {}, {}, {}
+			local roots, paths, kept, skipped, checkShallow = {}, {}, {}, {}, {}
+			local isShallowList: { boolean }? = request.shallow
 			for i, tree in request.copies do
 				local built: Built = {}
 				local later: { () -> () } = {}
 				local sources: { Source } = {}
-				local ok, err = pcall(function()
-					local root = build(tree, built, later, sources)
-					for _, f in later do
-						f()
-					end
-					root.Parent = folder
-					for _, s in sources do
-						ScriptEditorService:UpdateSourceAsync(s.inst :: LuaSourceContainer, function()
-							return s.text
-						end)
-					end
-					table.insert(roots, root)
-				end)
-				if ok then
+				local isShallow = isShallowList ~= nil and isShallowList[i] == true
+				local step = {
+					pcall(function()
+						if isShallow then
+							local svc: Instance = game:GetService(request.trees[i][1])
+							for name, p in tree.properties or {} do
+								set(svc, name, p.type, p.value, built)
+							end
+							for name, a in tree.attributes or {} do
+								attribute(svc, name, a, built)
+							end
+							tags(svc, tree.tags or {})
+							table.insert(roots, svc)
+						else
+							local root = build(tree, built, later, sources)
+							for _, f in later do
+								f()
+							end
+							root.Parent = folder
+							for _, s in sources do
+								ScriptEditorService:UpdateSourceAsync(s.inst :: LuaSourceContainer, function()
+									return s.text
+								end)
+							end
+							table.insert(roots, root)
+						end
+					end),
+				}
+				if step[1] then
 					table.insert(paths, request.trees[i])
 					table.insert(kept, i - 1)
+					table.insert(checkShallow, isShallow)
 				else
-					skipped[tostring(i - 1)] = tostring(err)
+					skipped[tostring(i - 1)] = tostring(step[2])
 				end
 			end
 			local only = table.clone(request)
 			only.trees = paths
+			only.shallow = checkShallow
 			local copies = read.trees(only, roots)
 			folder.Parent = nil
 			return { trees = copies.trees, kept = kept, skipped = skipped }

@@ -51,6 +51,9 @@ Without a click, the plan is still printed, the backup is still written, and the
 - A property the files don't have is set back to its default (the value a new instance of the class has).
 - A path whose class changed is replaced whole.
 - Removed instances are unparented, not destroyed, so undo can bring them back.
+- On `kind = "service"` entries, only the service's own saved properties, attributes and tags are updated; resetting a
+  deleted property on a singleton service requires setting the value explicitly in `_.toml` because Studio cannot create
+  a blank instance of the service.
 - Script text goes in through `ScriptEditorService` only (decision 0005).
 
 ## Undo and backups

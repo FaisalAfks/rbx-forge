@@ -387,6 +387,7 @@ impl Server {
                     Some("classes") => json!({ "classes": {
                         "Folder": [prop("Name", "Instance", "string", true, true)],
                         "Frame": [prop("Name", "Instance", "string", true, true), prop("Size", "GuiObject", "UDim2", true, true)],
+                        "Lighting": [prop("Name", "Instance", "string", true, true), prop("ClockTime", "Lighting", "float", true, true)],
                         "ModuleScript": [prop("Name", "Instance", "string", true, true),
                                          prop("RunContext", "BaseScript", "Enum", true, false)],
                     } }),
@@ -579,4 +580,68 @@ fn diff_and_push_create_a_tree_missing_from_studio() {
     assert_eq!(op["parentPath"], json!(["StarterGui"]));
     assert_eq!(op["tree"]["name"], "Hud");
     assert_eq!(op["tree"]["class"], "Frame");
+}
+
+#[test]
+fn service_properties_pull_diff_push_and_check() {
+    let server = Server::new("service-props");
+    let repo = server.dir.join("game");
+    std::fs::create_dir_all(&repo).unwrap();
+    std::fs::write(
+        repo.join("forge.toml"),
+        "place = 42\n\n[[sync]]\nstudio = \"Lighting\"\ndisk = \"services/lighting\"\nkind = \"service\"\n",
+    )
+    .unwrap();
+
+    assert!(server.forge(&["status"], &repo).0);
+    let requests = server.studio_with(
+        42,
+        json!({ "trees": [ { "ms": 1, "tree": {
+            "id": 1, "class": "Lighting", "name": "Lighting",
+            "properties": { "ClockTime": { "type": "float", "value": 16.5 } },
+            "attributes": {}, "tags": [], "children": []
+        }, "drafts": [] } ] }),
+        json!({ "drafts": [[]] }),
+    );
+
+    let (ok, out) = server.forge(&["sync", "pull"], &repo);
+    assert!(ok, "{out}");
+    let lighting_dir = repo.join("services/lighting");
+    let toml_text = std::fs::read_to_string(lighting_dir.join("_.toml")).unwrap();
+    assert!(toml_text.contains("class = \"Lighting\""), "{toml_text}");
+    assert!(toml_text.contains("ClockTime = 16.5"), "{toml_text}");
+
+    let classes_req = requests.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert_eq!(classes_req["shallow"], json!([true]));
+    let read_req = requests.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert_eq!(read_req["shallow"], json!([true]));
+
+    // Edit ClockTime on disk -> diff + push + check.
+    std::fs::write(
+        lighting_dir.join("_.toml"),
+        toml_text.replace("ClockTime = 16.5", "ClockTime = 14"),
+    )
+    .unwrap();
+    let (ok, out) = server.forge(&["sync", "diff"], &repo);
+    assert!(ok, "{out}");
+    assert!(out.contains("ClockTime: 14 -> 16.5"), "{out}");
+    let _ = requests.recv_timeout(Duration::from_secs(5)).unwrap();
+    let _ = requests.recv_timeout(Duration::from_secs(5)).unwrap();
+
+    let (ok, out) = server.forge(&["sync", "push"], &repo);
+    assert!(ok, "{out}");
+    assert!(out.contains("ClockTime: 16.5 -> 14"), "{out}");
+    assert!(out.contains("applied in Studio"), "{out}");
+    let _ = requests.recv_timeout(Duration::from_secs(5)).unwrap();
+    let _ = requests.recv_timeout(Duration::from_secs(5)).unwrap();
+    let push_req = requests.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert_eq!(push_req["pushTrees"][0]["ops"][0]["op"], "set");
+    assert_eq!(push_req["pushTrees"][0]["ops"][0]["name"], "ClockTime");
+    assert_eq!(push_req["pushTrees"][0]["ops"][0]["value"], 14.0);
+
+    // Reject child scripts in a service properties folder.
+    std::fs::write(lighting_dir.join("Extra.luau"), "return 1\n").unwrap();
+    let (ok, out) = server.forge(&["sync", "diff"], &repo);
+    assert!(!ok);
+    assert!(out.contains("a service entry holds only `_.toml`"), "{out}");
 }
