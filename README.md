@@ -17,6 +17,8 @@ it needs one. A tool never knows about one game: a game says what it wants in it
   ([guide](docs/lint/README.md)).
 - **debug**: breakpoints, stop waiting, stack frames, variables, eval, and stepping through Studio's
   `ScriptDebuggerService` ([guide](docs/debug/README.md)).
+- **assets**: read-only inventory of every asset id a place or synced repo references
+  ([guide](docs/assets/README.md)).
 
 How the repo holds tools, and adding one: [docs/tools.md](docs/tools.md).
 

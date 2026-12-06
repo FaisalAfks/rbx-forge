@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### assets
+
+- Added read-only `forge assets list` (`docs/assets/README.md`) to scan a linked Studio place or synced disk trees
+  (`--from-disk`, plus `--scripts` and `--builtin`), group unique asset ids with inferred kinds and referencing paths,
+  output plain text or JSON, and expose the `assets_list` MCP tool (#23)
+
 ### debug
 
 - Added `forge debug` (`docs/debug/README.md`) to set/remove/clear breakpoints by synced `.luau` path or Studio path,

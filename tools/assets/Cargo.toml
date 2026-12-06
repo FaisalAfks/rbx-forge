@@ -1,0 +1,21 @@
+[package]
+name = "forge-assets"
+description = "forge assets: list every asset id a place or synced repo references"
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+
+[dependencies]
+anyhow = "1.0.104"
+clap = { version = "4.6.7", features = ["derive"] }
+forge-build = { path = "../build" }
+forge-core = { path = "../../core" }
+forge-sync = { path = "../sync" }
+rbx_binary = "3.0.1"
+rbx_dom_weak = "4.2.0"
+rbx_xml = "3.0.1"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+
+[lints]
+workspace = true
