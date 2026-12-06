@@ -425,6 +425,7 @@ dependencies = [
  "dirs 7.0.0",
  "forge-build",
  "forge-core",
+ "forge-lint",
  "forge-mcp",
  "forge-sync",
  "forge-ui",
@@ -467,6 +468,19 @@ dependencies = [
  "serde_json",
  "tokio",
  "tokio-tungstenite",
+ "toml",
+]
+
+[[package]]
+name = "forge-lint"
+version = "0.3.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "forge-core",
+ "forge-sync",
+ "serde",
+ "serde_json",
  "toml",
 ]
 

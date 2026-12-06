@@ -180,6 +180,7 @@ Each step also updates `docs/sync/` with what it adds, so the guide is never beh
 Candidates for later, each only if it earns its place:
 - `forge build`: a place file from disk with no Studio, for CI (#50, decision 0017) — **done**, see [docs/build/](build/README.md);
 - `forge ui shot`: a PNG of any screen at phone, tablet or desktop size, for agents to look at (#47, decision 0016) — **done**, see [docs/ui/](ui/README.md);
+- `forge lint`: sourcemap for `luau-lsp` and `selene`, results back in Studio (#21, decision 0009) — **done**, see [docs/lint/](lint/README.md);
 - `forge assets`: the manifest and upload through the MCP;
 - `forge test`: the Studio CLI's RunScript, plus scenario playtests;
 - `forge api`: a diff of `--fullApi` for each Studio update;

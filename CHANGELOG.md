@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### lint
+
+- Added `forge lint` and `forge lint clear` (`docs/lint/README.md`) to write a fresh sourcemap, run `luau-lsp` and
+  `selene` across synced trees, push or clear diagnostics in Studio's Script Analysis window via
+  `ScriptEditorService:RegisterScriptAnalysisCallback`, configure `[lint]` settings, and expose `lint` and
+  `lint_clear` MCP tools (#21)
+
 ### ui
 
 - Added `forge ui shot` (`docs/ui/README.md`) to stage a `ScreenGui` or `GuiObject` in Studio at `phone`, `tablet`,
