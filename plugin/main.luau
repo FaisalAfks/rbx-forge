@@ -19,6 +19,7 @@ type ToolSide = {
 -- Every tool's Studio side, by the name commands ask for (decision 0019). A new tool is one more line here.
 local tools: { [string]: ToolSide } = {
 	build = require(script.tools.build.main),
+	debug = require(script.tools.debug.main),
 	lint = require(script.tools.lint.main),
 	sync = require(script.tools.sync.main),
 	ui = require(script.tools.ui.main),

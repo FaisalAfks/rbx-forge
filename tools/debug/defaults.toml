@@ -1,0 +1,6 @@
+# forge debug's settings and their defaults. Any of them can be changed in the settings file that
+# `forge config` names.
+
+[debug]
+# How long `forge debug wait` waits for a breakpoint or pause before timing out.
+wait_timeout_ms = 60000

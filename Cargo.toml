@@ -1,7 +1,16 @@
 # The Rust workspace (decision 0019): core/ is what every tool uses, tools/<name>/ is each tool, forge/ is the binary
 # that lists them, and mcp/ serves their MCP tools.
 [workspace]
-members = ["core", "forge", "mcp", "tools/build", "tools/lint", "tools/sync", "tools/ui"]
+members = [
+    "core",
+    "forge",
+    "mcp",
+    "tools/build",
+    "tools/debug",
+    "tools/lint",
+    "tools/sync",
+    "tools/ui",
+]
 resolver = "3"
 
 [workspace.package]
