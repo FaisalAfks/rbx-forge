@@ -18,6 +18,7 @@ static TOOLS: &[&dyn Tool] = &[
     &forge_build::BUILD,
     &forge_ui::UI,
     &forge_lint::LINT,
+    &forge_debug::DEBUG,
 ];
 
 #[derive(Parser)]

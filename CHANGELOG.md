@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### debug
+
+- Added `forge debug` (`docs/debug/README.md`) to set/remove/clear breakpoints by synced `.luau` path or Studio path,
+  configure exception break mode, wait for stops, inspect threads, stack traces, and variables, evaluate expressions,
+  pause/step/resume via `ScriptDebuggerService`, configure `[debug]` wait timeout, and expose `debug_*` MCP tools (#22)
+
 ### lint
 
 - Added `forge lint` and `forge lint clear` (`docs/lint/README.md`) to write a fresh sourcemap, run `luau-lsp` and

@@ -15,6 +15,8 @@ it needs one. A tool never knows about one game: a game says what it wants in it
   ([guide](docs/ui/README.md)).
 - **lint**: sourcemap generation plus `luau-lsp` and `selene` checks, mirrored into Studio's Script Analysis window
   ([guide](docs/lint/README.md)).
+- **debug**: breakpoints, stop waiting, stack frames, variables, eval, and stepping through Studio's
+  `ScriptDebuggerService` ([guide](docs/debug/README.md)).
 
 How the repo holds tools, and adding one: [docs/tools.md](docs/tools.md).
 
