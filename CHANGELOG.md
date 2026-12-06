@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### ui
+
+- Added `forge ui shot` (`docs/ui/README.md`) to stage a `ScreenGui` or `GuiObject` in Studio at `phone`, `tablet`,
+  `desktop`, or `WxH` sizes with a custom `--backdrop`, capture and crop it via `CaptureService` + `EditableImage`,
+  write a PNG on disk without touching the place or undo history, configure `[ui]`/`[ui.sizes]` presets, and expose
+  the `ui_shot` MCP tool (#47)
+
 ### build
 
 - Added `forge build` (`docs/build/README.md`) to build binary and XML places (`.rbxl`, `.rbxlx`) and models (`.rbxm`,

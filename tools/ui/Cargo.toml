@@ -1,0 +1,19 @@
+[package]
+name = "forge-ui"
+description = "forge ui: capture Studio UI screens at configured sizes as PNGs"
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+
+[dependencies]
+anyhow = "1.0.104"
+base64 = "0.23.1"
+clap = { version = "4.6.7", features = ["derive"] }
+forge-core = { path = "../../core" }
+png = "0.18.1"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+toml = "1.2.1"
+
+[lints]
+workspace = true
