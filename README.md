@@ -11,6 +11,8 @@ it needs one. A tool never knows about one game: a game says what it wants in it
   Studio ([guide](docs/sync/README.md)).
 - **build**: place (`.rbxl`/`.rbxlx`) and model (`.rbxm`/`.rbxmx`) files built from disk without Studio
   ([guide](docs/build/README.md)).
+- **ui**: cropped PNG captures of any Studio UI screen at phone, tablet, desktop, or custom sizes
+  ([guide](docs/ui/README.md)).
 
 How the repo holds tools, and adding one: [docs/tools.md](docs/tools.md).
 

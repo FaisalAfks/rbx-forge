@@ -20,6 +20,7 @@ type ToolSide = {
 local tools: { [string]: ToolSide } = {
 	build = require(script.tools.build.main),
 	sync = require(script.tools.sync.main),
+	ui = require(script.tools.ui.main),
 }
 
 -- Plugins also load into each playtest's client and server. Only the edit session is synced.

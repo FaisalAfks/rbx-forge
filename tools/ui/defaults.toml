@@ -1,0 +1,13 @@
+# forge ui's settings and their defaults (decision 0016). Any of them can be changed in the settings file
+# that `forge config` names.
+
+[ui]
+# Default backdrop behind the staged screen when no `--backdrop` flag is passed.
+backdrop = "#222429"
+# How long the plugin waits for CaptureService:CaptureScreenshot to finish.
+capture_timeout_ms = 10000
+
+[ui.sizes]
+phone = [844, 390]
+tablet = [1024, 768]
+desktop = [1920, 1080]
