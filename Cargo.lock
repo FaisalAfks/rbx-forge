@@ -423,6 +423,7 @@ dependencies = [
  "base64 0.23.1",
  "clap",
  "dirs 7.0.0",
+ "forge-assets",
  "forge-build",
  "forge-core",
  "forge-debug",
@@ -436,6 +437,22 @@ dependencies = [
  "serde_json",
  "tokio",
  "tungstenite",
+]
+
+[[package]]
+name = "forge-assets"
+version = "0.3.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "forge-build",
+ "forge-core",
+ "forge-sync",
+ "rbx_binary",
+ "rbx_dom_weak",
+ "rbx_xml",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

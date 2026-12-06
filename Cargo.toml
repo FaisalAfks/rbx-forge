@@ -5,6 +5,7 @@ members = [
     "core",
     "forge",
     "mcp",
+    "tools/assets",
     "tools/build",
     "tools/debug",
     "tools/lint",

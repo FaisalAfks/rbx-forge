@@ -9,6 +9,7 @@ repository.workspace = true
 anyhow = "1.0.104"
 clap = { version = "4.6.7", features = ["derive"] }
 dirs = "7.0.0"
+forge-assets = { path = "../tools/assets" }
 forge-build = { path = "../tools/build" }
 forge-core = { path = "../core" }
 forge-debug = { path = "../tools/debug" }

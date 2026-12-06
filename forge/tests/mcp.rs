@@ -79,6 +79,7 @@ fn an_mcp_client_lists_the_tools_and_gets_errors_back() {
     assert_eq!(
         names,
         [
+            "assets_list",
             "build",
             "check",
             "clashes",
