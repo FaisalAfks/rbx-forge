@@ -13,7 +13,7 @@ use forge_core::settings::Settings;
 use forge_core::{Cx, Tool, block_on, client, game, say, server};
 
 /// Every tool forge has. A new tool is one more line here, in `plugin/main.luau`, and nothing else.
-static TOOLS: &[&dyn Tool] = &[&forge_sync::SYNC];
+static TOOLS: &[&dyn Tool] = &[&forge_sync::SYNC, &forge_build::BUILD];
 
 #[derive(Parser)]
 #[command(
