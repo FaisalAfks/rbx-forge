@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.0.0 - 2026-12-06
+
 ### assets
 
 - Added read-only `forge assets list` (`docs/assets/README.md`) to scan a linked Studio place or synced disk trees

@@ -417,7 +417,7 @@ dependencies = [
 
 [[package]]
 name = "forge"
-version = "0.3.0"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -441,7 +441,7 @@ dependencies = [
 
 [[package]]
 name = "forge-assets"
-version = "0.3.0"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -457,7 +457,7 @@ dependencies = [
 
 [[package]]
 name = "forge-build"
-version = "0.3.0"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -476,7 +476,7 @@ dependencies = [
 
 [[package]]
 name = "forge-core"
-version = "0.3.0"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -491,7 +491,7 @@ dependencies = [
 
 [[package]]
 name = "forge-debug"
-version = "0.3.0"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -504,7 +504,7 @@ dependencies = [
 
 [[package]]
 name = "forge-lint"
-version = "0.3.0"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -517,7 +517,7 @@ dependencies = [
 
 [[package]]
 name = "forge-mcp"
-version = "0.3.0"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "forge-core",
@@ -528,7 +528,7 @@ dependencies = [
 
 [[package]]
 name = "forge-sync"
-version = "0.3.0"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -544,7 +544,7 @@ dependencies = [
 
 [[package]]
 name = "forge-ui"
-version = "0.3.0"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
