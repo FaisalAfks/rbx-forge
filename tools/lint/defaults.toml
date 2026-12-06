@@ -1,0 +1,12 @@
+# forge lint's settings and their defaults. Any of them can be changed in the settings file that
+# `forge config` names.
+
+[lint]
+# Executable name or path for luau-lsp.
+luau_lsp = "luau-lsp"
+# Executable name or path for selene.
+selene = "selene"
+# Optional path to globalTypes.d.luau for luau-lsp analyze.
+definitions = ""
+# Push diagnostics into the linked Studio's Script Analysis window after each lint run.
+push_to_studio = false

@@ -79,7 +79,17 @@ fn an_mcp_client_lists_the_tools_and_gets_errors_back() {
     assert_eq!(
         names,
         [
-            "build", "check", "clashes", "diff", "pick", "pull", "push", "status", "ui_shot",
+            "build",
+            "check",
+            "clashes",
+            "diff",
+            "lint",
+            "lint_clear",
+            "pick",
+            "pull",
+            "push",
+            "status",
+            "ui_shot",
         ]
     );
 

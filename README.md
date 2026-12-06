@@ -13,6 +13,8 @@ it needs one. A tool never knows about one game: a game says what it wants in it
   ([guide](docs/build/README.md)).
 - **ui**: cropped PNG captures of any Studio UI screen at phone, tablet, desktop, or custom sizes
   ([guide](docs/ui/README.md)).
+- **lint**: sourcemap generation plus `luau-lsp` and `selene` checks, mirrored into Studio's Script Analysis window
+  ([guide](docs/lint/README.md)).
 
 How the repo holds tools, and adding one: [docs/tools.md](docs/tools.md).
 
