@@ -48,7 +48,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: Swatinem/rust-cache@v2
-      - uses: CompeyDev/setup-rokit@v0.2.1
+      - uses: CompeyDev/setup-rokit@v0.2.2
       - name: Format
         run: stylua --check plugin tools
       # Each check runs even when one before it fails, so one run reports every problem.
